@@ -36,7 +36,9 @@ def create_transcription_provider(config: dict[str, Any]) -> TranscriptionProvid
             model=config.get("gemini_transcription_model", DEFAULT_GEMINI_MODEL),
             transcription_prompt=config.get("transcription_prompt", ""),
             timeout_minutes=config.get("llm_request_timeout_minutes", 3),
-            thinking_level=config.get("gemini_thinking_level", DEFAULT_GEMINI_THINKING_LEVEL),
+            thinking_level=config.get(
+                "gemini_transcription_thinking_level", DEFAULT_GEMINI_THINKING_LEVEL
+            ),
         )
 
     if service == "elevenlabs":

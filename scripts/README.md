@@ -41,7 +41,8 @@ accepts works too, since the flag is passed straight through.
 
 Every script also takes `--thinking-level {minimal,low,medium,high}`. It forces that thinking
 level on every Gemini request, overriding the app's own setting, so you can compare models at a
-fixed level. Without the flag, the app's configured thinking level is used.
+fixed level. Without the flag, the app's configured transcription and summarization thinking
+levels are used.
 
 ## Output
 

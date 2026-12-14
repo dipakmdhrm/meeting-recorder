@@ -176,7 +176,7 @@ Open **Settings** (gear icon → **Preferences**, or the tray menu). The gear ic
 
 1. **General tab** — choose your transcription and summarization services; set output folder and recording quality
 2. **Models tab** — configure the selected services:
-   - *Gemini*: paste your API key, choose the transcription and summarization models, and a thinking level
+   - *Gemini*: paste your API key, then choose a model and a thinking level for transcription and for summarization
    - *ElevenLabs Scribe*: paste your ElevenLabs API key
    - *Whisper*: install the engine (first time), then select a model and click Download
    - *whisper.cpp*: pick an acceleration backend and build the engine (first time), then download a GGML model
@@ -211,7 +211,7 @@ Open **Settings** (gear icon → **Preferences**, or the tray menu). The gear ic
 |---|---|
 | API key | Required when Gemini is selected for transcription or summarization |
 | Transcription model / Summarization model | Gemini model for each stage (default `gemini-3.8-flash`) |
-| Thinking level | Model default, Low, Medium, or High (default Low). Thinking tokens are billed as output and count against the model's output limit, so a lower level is faster and cheaper |
+| Transcription thinking level / Summarization thinking level | Model default, Low, Medium, or High, set separately for each stage (default Low for both). Thinking tokens are billed as output and count against the model's output limit, so a lower level is faster and cheaper |
 
 Available models:
 

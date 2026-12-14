@@ -162,13 +162,25 @@ def test_provider_defaults_to_low_thinking():
     assert models.calls[0]["config"]["thinking_config"] == {"thinking_level": "low"}
 
 
-@pytest.mark.parametrize("factory", [create_transcription_provider, create_summarization_provider])
-def test_factories_pass_configured_thinking_level(factory):
-    provider = factory({"gemini_api_key": "AIza-test", "gemini_thinking_level": "default"})
-    assert provider._thinking_level == "default"
+def test_factories_use_their_own_thinking_level():
+    config = {
+        "gemini_api_key": "AIza-test",
+        "gemini_transcription_thinking_level": "high",
+        "gemini_summarization_thinking_level": "default",
+    }
+    assert create_transcription_provider(config)._thinking_level == "high"
+    assert create_summarization_provider(config)._thinking_level == "default"
 
 
 @pytest.mark.parametrize("factory", [create_transcription_provider, create_summarization_provider])
 def test_factories_default_to_low_thinking(factory):
     provider = factory({"gemini_api_key": "AIza-test"})
     assert provider._thinking_level == "low"
+
+
+def test_default_config_sets_both_thinking_levels_to_low():
+    from meeting_recorder.config.defaults import DEFAULT_CONFIG
+
+    assert DEFAULT_CONFIG["gemini_transcription_thinking_level"] == "low"
+    assert DEFAULT_CONFIG["gemini_summarization_thinking_level"] == "low"
+    assert "gemini_thinking_level" not in DEFAULT_CONFIG

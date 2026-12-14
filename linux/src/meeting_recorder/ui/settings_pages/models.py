@@ -222,6 +222,11 @@ class ModelsPage:
         )
         group.add(self._gemini_ts_model_combo)
 
+        self._gemini_ts_thinking_combo = self._thinking_combo(
+            "Transcription thinking level", "gemini_transcription_thinking_level"
+        )
+        group.add(self._gemini_ts_thinking_combo)
+
         self._gemini_ss_model_combo = IdComboRow(
             "Summarization model",
             GEMINI_MODELS,
@@ -230,19 +235,23 @@ class ModelsPage:
         )
         group.add(self._gemini_ss_model_combo)
 
-        self._thinking_combo = IdComboRow(
-            "Thinking level",
-            GEMINI_THINKING_LEVELS,
-            [_THINKING_LEVEL_LABELS[level] for level in GEMINI_THINKING_LEVELS],
-            self._cfg.get("gemini_thinking_level", DEFAULT_GEMINI_THINKING_LEVEL),
+        self._gemini_ss_thinking_combo = self._thinking_combo(
+            "Summarization thinking level", "gemini_summarization_thinking_level"
         )
-        self._thinking_combo.set_subtitle(
-            "Lower levels are faster and cheaper; thinking tokens are billed as output"
-        )
-        group.add(self._thinking_combo)
+        group.add(self._gemini_ss_thinking_combo)
 
         box.append(group)
         return box
+
+    def _thinking_combo(self, title: str, key: str) -> IdComboRow:
+        combo = IdComboRow(
+            title,
+            GEMINI_THINKING_LEVELS,
+            [_THINKING_LEVEL_LABELS[level] for level in GEMINI_THINKING_LEVELS],
+            self._cfg.get(key, DEFAULT_GEMINI_THINKING_LEVEL),
+        )
+        combo.set_subtitle("Lower is faster and cheaper; thinking tokens are billed as output")
+        return combo
 
     # -- ElevenLabs -----------------------------------------------------
 
@@ -718,8 +727,11 @@ class ModelsPage:
         cfg["gemini_summarization_model"] = (
             self._gemini_ss_model_combo.get_active_id() or GEMINI_MODELS[0]
         )
-        cfg["gemini_thinking_level"] = (
-            self._thinking_combo.get_active_id() or DEFAULT_GEMINI_THINKING_LEVEL
+        cfg["gemini_transcription_thinking_level"] = (
+            self._gemini_ts_thinking_combo.get_active_id() or DEFAULT_GEMINI_THINKING_LEVEL
+        )
+        cfg["gemini_summarization_thinking_level"] = (
+            self._gemini_ss_thinking_combo.get_active_id() or DEFAULT_GEMINI_THINKING_LEVEL
         )
         cfg["llm_request_timeout_minutes"] = int(self._timeout_combo.get_active_id() or "3")
         # These combos only exist once the corresponding opt-in engine is

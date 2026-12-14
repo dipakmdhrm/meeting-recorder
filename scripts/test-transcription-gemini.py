@@ -38,7 +38,7 @@ def main() -> None:
         "--thinking-level",
         choices=["minimal", "low", "medium", "high"],
         default=None,
-        help="Force a thinking level on every Gemini request (default: each model's own).",
+        help="Force a thinking level on every Gemini request (default: the app's settings).",
     )
     args = parser.parse_args()
 
