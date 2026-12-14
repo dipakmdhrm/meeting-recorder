@@ -16,7 +16,7 @@ This repository is a monorepo with two independent apps — a Linux desktop appl
 ### Features
 
 - **Record** system audio + microphone simultaneously, or microphone only
-- **Transcribe** with Google Gemini or local Whisper (timestamped, speaker-labeled transcript)
+- **Transcribe** with Google Gemini, ElevenLabs Scribe, or local Whisper (timestamped, speaker-labeled transcript)
 - **Summarize** into structured Markdown notes with Google Gemini or local Ollama
 - **Meetings browser** — the Library tab lists past meetings with the day of the week, date, time, and duration; rename or delete them
 - **Summarize from the library** — re-run summarization for any past meeting from the meetings browser
@@ -56,10 +56,11 @@ The base install is **Gemini-only and minimal** — no local engines or GPU libr
 | Service | Requirement |
 |---|---|
 | **Gemini** (transcription or summarization) | Free API key from [aistudio.google.com](https://aistudio.google.com) — no local install |
-
-> Your API key is stored in the system keyring (GNOME Keyring / KWallet) when one is available, falling back to a permission-restricted config file otherwise.
+| **ElevenLabs Scribe** (transcription) | API key from [elevenlabs.io](https://elevenlabs.io); the free plan includes some hours of transcription each month |
 | **Whisper** (local transcription) | Engine (`faster-whisper`) installed on opt-in; model downloaded from HuggingFace (~500 MB – 3 GB); **NVIDIA GPU or CPU** |
 | **whisper.cpp** (local transcription, GPU) | Engine built from source on opt-in with the detected backend — **AMD (ROCm/Vulkan), Apple (Metal), NVIDIA (CUDA), or CPU**; GGML model downloaded from HuggingFace |
+
+> Your API keys are stored in the system keyring (GNOME Keyring / KWallet) when one is available, falling back to a permission-restricted config file otherwise.
 | **Ollama** (local summarization) | [Ollama](https://ollama.com) installed and running (`ollama serve`); uses NVIDIA/AMD/Apple GPU automatically |
 
 ### Installation
@@ -156,6 +157,7 @@ daemon if needed and opens a window. To run the pieces directly, use
 | Service | How it works | Requires |
 |---|---|---|
 | **Google Gemini** | Audio sent to Gemini API | API key |
+| **ElevenLabs Scribe** | Audio sent to the ElevenLabs API, which separates speakers and names them itself | ElevenLabs API key |
 | **Whisper** | Runs locally via `faster-whisper` | Engine installed + model downloaded in Settings → Models; NVIDIA GPU or CPU |
 | **whisper.cpp** | Runs locally via a from-source whisper.cpp build | Engine built + GGML model downloaded in Settings → Models; **GPU on AMD / Apple / NVIDIA / Vulkan**, or CPU |
 
@@ -174,7 +176,8 @@ Open **Settings** (gear icon → **Preferences**, or the tray menu). The gear ic
 
 1. **General tab** — choose your transcription and summarization services; set output folder and recording quality
 2. **Models tab** — configure the selected services:
-   - *Gemini*: paste your API key and choose a model
+   - *Gemini*: paste your API key, choose the transcription and summarization models, and a thinking level
+   - *ElevenLabs Scribe*: paste your ElevenLabs API key
    - *Whisper*: install the engine (first time), then select a model and click Download
    - *whisper.cpp*: pick an acceleration backend and build the engine (first time), then download a GGML model
    - *Ollama*: set host and click Download next to your preferred model
@@ -186,7 +189,7 @@ Open **Settings** (gear icon → **Preferences**, or the tray menu). The gear ic
 
 | Setting | Description |
 |---|---|
-| Transcription service | Gemini (cloud), Whisper (local), or whisper.cpp (local, GPU) |
+| Transcription service | Gemini (cloud), ElevenLabs Scribe (cloud), Whisper (local), or whisper.cpp (local, GPU) |
 | Summarization service | Gemini (cloud) or Ollama (local) |
 | Start at system startup | Launch automatically on login |
 | Enable call detection | Monitor for active calls and notify you to start recording |
@@ -196,13 +199,39 @@ Open **Settings** (gear icon → **Preferences**, or the tray menu). The gear ic
 
 #### Models tab
 
+**Services**
+
+| Setting | Description |
+|---|---|
+| Processing timeout | Max time to wait for a Gemini or ElevenLabs response (1-15 min) |
+
 **Gemini**
 
 | Setting | Description |
 |---|---|
 | API key | Required when Gemini is selected for transcription or summarization |
-| Model | Gemini model to use (`gemini-flash-latest` recommended) |
-| Processing timeout | Max time to wait for a Gemini response (1–10 min) |
+| Transcription model / Summarization model | Gemini model for each stage (default `gemini-3.8-flash`) |
+| Thinking level | Model default, Low, Medium, or High (default Low). Thinking tokens are billed as output and count against the model's output limit, so a lower level is faster and cheaper |
+
+Available models:
+
+| Model | Notes |
+|---|---|
+| `gemini-3.8-flash` | Default. Fastest and cheapest; works on a free API key |
+| `gemini-4-carbon` | Most accurate speaker labels in our tests; paid tier only; output limit 32,768 tokens (about an hour of busy conversation) |
+| `gemini-4-neon` | Accurate speaker labels, catches short interjections; paid tier only |
+| `gemini-4-hydrogen` | Gemini 4 on a free API key; less reliable speaker labels |
+| `gemini-3.1-pro-preview` | Pro model; paid tier only |
+
+When upgrading, a model that is no longer offered is switched automatically: `gemini-pro-latest` and `gemini-2.5-pro` become `gemini-3.1-pro-preview` (the model `gemini-pro-latest` already served), and every other old model becomes `gemini-3.8-flash`.
+
+**ElevenLabs Scribe**
+
+| Setting | Description |
+|---|---|
+| API key | Required when ElevenLabs Scribe is selected for transcription |
+
+Scribe separates speakers and names them from the conversation; speakers it can't name are labeled Person 1, Person 2, and so on. Sound events such as `[laughs]` stay in the transcript. The transcription prompt is not used. It costs about $0.20 per hour of audio. ElevenLabs may use your audio to improve its models unless you opt out in your ElevenLabs account under **Terms and privacy > Data use**.
 
 **Whisper**
 
