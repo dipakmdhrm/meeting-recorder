@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ...config.defaults import (
+    DEFAULT_GEMINI_MODEL,
     GEMINI_TRANSCRIPTION_PROMPT,
     SUMMARIZATION_PROMPT,
 )
@@ -100,7 +101,7 @@ class GeminiProvider:
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-2.5-flash",
+        model: str = DEFAULT_GEMINI_MODEL,
         transcription_prompt: str = "",
         summarization_prompt: str = "",
         timeout_minutes: int = 3,

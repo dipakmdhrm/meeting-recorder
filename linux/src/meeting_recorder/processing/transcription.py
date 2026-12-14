@@ -10,6 +10,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from ..config.defaults import DEFAULT_GEMINI_MODEL
+
 
 @runtime_checkable
 class TranscriptionProvider(Protocol):
@@ -31,7 +33,7 @@ def create_transcription_provider(config: dict[str, Any]) -> TranscriptionProvid
 
         return GeminiProvider(
             api_key=config["gemini_api_key"],
-            model=config.get("gemini_transcription_model", "gemini-2.5-flash"),
+            model=config.get("gemini_transcription_model", DEFAULT_GEMINI_MODEL),
             transcription_prompt=config.get("transcription_prompt", ""),
             timeout_minutes=config.get("llm_request_timeout_minutes", 3),
         )

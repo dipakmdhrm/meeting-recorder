@@ -13,7 +13,14 @@ import stat
 from pathlib import Path
 from typing import Any
 
-from .defaults import CONFIG_DIR, CONFIG_FILE, DEFAULT_CONFIG
+from .defaults import (
+    CONFIG_DIR,
+    CONFIG_FILE,
+    DEFAULT_CONFIG,
+    DEFAULT_GEMINI_MODEL,
+    GEMINI_MODEL_MIGRATIONS,
+    GEMINI_MODELS,
+)
 from .keyring_store import KeyringStore
 
 logger = logging.getLogger(__name__)
@@ -38,6 +45,19 @@ def _config_path() -> Path:
 
 def _config_dir() -> Path:
     return Path(os.path.expanduser(CONFIG_DIR))
+
+
+def migrate_gemini_model(model_id: object) -> str:
+    """Return a model id from the current lineup for a stored ``model_id``.
+
+    Pure. A listed id passes through; an id from an earlier version maps to its
+    replacement; anything else (unknown, empty, wrong type) gets the default.
+    """
+    if not isinstance(model_id, str):
+        return DEFAULT_GEMINI_MODEL
+    if model_id in GEMINI_MODELS:
+        return model_id
+    return GEMINI_MODEL_MIGRATIONS.get(model_id, DEFAULT_GEMINI_MODEL)
 
 
 def load(keyring: KeyringStore | None = None) -> dict[str, Any]:
@@ -65,6 +85,11 @@ def load(keyring: KeyringStore | None = None) -> dict[str, Any]:
                     config[key] = stored[key]
         except Exception as exc:
             logger.warning("Failed to load config: %s", exc)
+
+    # Models removed from the lineup map to their replacement. In memory only:
+    # the migrated id reaches disk on the next save, so loading never writes.
+    for key in ("gemini_transcription_model", "gemini_summarization_model"):
+        config[key] = migrate_gemini_model(config.get(key))
 
     if config.get("gemini_api_key") == KEYRING_SENTINEL:
         store = keyring or _get_keyring()

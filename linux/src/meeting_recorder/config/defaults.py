@@ -17,23 +17,35 @@ DEFAULT_OUTPUT_FOLDER = "~/meetings"
 TRANSCRIPTION_SERVICES = ["gemini", "whisper", "whisper_cpp"]
 SUMMARIZATION_SERVICES = ["gemini", "ollama"]
 
-# Allowed LLM request timeout values (minutes)
-LLM_TIMEOUT_OPTIONS = [1, 2, 3, 5, 8, 10]
+# Allowed LLM request timeout values (minutes). Gemini 4 Carbon's docs recommend
+# client timeouts of at least 15 minutes for hard prompts.
+LLM_TIMEOUT_OPTIONS = [1, 2, 3, 5, 8, 10, 15]
+
+# The default works on a free-tier API key; Gemini 4 Carbon/Neon and 3.1 Pro
+# preview are paid-tier only.
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 
 GEMINI_MODELS = [
-    # Latest.
-    "gemini-pro-latest",
-    "gemini-flash-latest",
-    "gemini-flash-lite-latest",
-    # 3.x
+    DEFAULT_GEMINI_MODEL,
+    "gemini-4-carbon",
+    "gemini-4-neon",
+    "gemini-4-hydrogen",
     "gemini-3.1-pro-preview",
-    "gemini-3-flash-preview",
-    "gemini-3.1-flash-lite-preview",
-    # 2.5
-    "gemini-2.5-pro",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
 ]
+
+# Models offered by earlier versions, mapped to their replacement so an upgraded
+# config keeps working. gemini-pro-latest currently serves gemini-3.1-pro-preview,
+# so Pro users see no change. Any other unknown model falls back to the default.
+GEMINI_MODEL_MIGRATIONS = {
+    "gemini-pro-latest": "gemini-3.1-pro-preview",
+    "gemini-2.5-pro": "gemini-3.1-pro-preview",
+    "gemini-flash-latest": DEFAULT_GEMINI_MODEL,
+    "gemini-flash-lite-latest": DEFAULT_GEMINI_MODEL,
+    "gemini-3-flash-preview": DEFAULT_GEMINI_MODEL,
+    "gemini-3.1-flash-lite-preview": DEFAULT_GEMINI_MODEL,
+    "gemini-2.5-flash": DEFAULT_GEMINI_MODEL,
+    "gemini-2.5-flash-lite": DEFAULT_GEMINI_MODEL,
+}
 
 # Whisper STT model list (for local transcription)
 WHISPER_MODELS = [
@@ -114,8 +126,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "transcription_service": "gemini",
     "summarization_service": "gemini",
     "gemini_api_key": "",
-    "gemini_transcription_model": "gemini-flash-latest",
-    "gemini_summarization_model": "gemini-flash-latest",
+    "gemini_transcription_model": DEFAULT_GEMINI_MODEL,
+    "gemini_summarization_model": DEFAULT_GEMINI_MODEL,
     "output_folder": DEFAULT_OUTPUT_FOLDER,
     "recording_quality": "high",
     "call_detection_enabled": False,
