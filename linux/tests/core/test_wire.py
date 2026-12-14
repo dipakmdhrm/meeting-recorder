@@ -86,3 +86,14 @@ def test_status_text_round_trips_into_job_view():
     # Absent status_text defaults to empty, not None.
     snap2 = snapshot_from_json(snapshot_to_json("idle", "", 0, 0, [job_to_dict(_job(2))]))
     assert snap2.jobs[0].status_text == ""
+
+
+def test_cost_text_round_trips_into_job_view():
+    payload = snapshot_to_json("idle", "", 0, 0, [job_to_dict(_job(1), cost_text="$0.04 est.")])
+    assert snapshot_from_json(payload).jobs[0].cost_text == "$0.04 est."
+
+
+def test_snapshot_from_older_daemon_has_no_cost():
+    old_job = {"job_id": 1, "label": "r", "status": "done"}
+    payload = snapshot_to_json("idle", "", 0, 0, [old_job])
+    assert snapshot_from_json(payload).jobs[0].cost_text == ""
