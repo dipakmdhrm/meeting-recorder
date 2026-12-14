@@ -16,6 +16,7 @@ class TestSectionVisibility:
         assert vis["wcpp"] is False
         assert vis["ollama"] is False
         assert vis["gpu"] is False
+        assert vis["elevenlabs"] is False
         # Gemini is the only visible section → no trailing separators.
         assert not any(v for k, v in vis.items() if k.endswith("_sep"))
 
@@ -64,8 +65,23 @@ class TestSectionVisibility:
 
     def test_all_keys_present(self):
         vis = compute_section_visibility("gemini", "gemini")
-        for name in ("gemini", "whisper", "wcpp", "ollama", "gpu"):
+        for name in ("gemini", "elevenlabs", "whisper", "wcpp", "ollama", "gpu"):
             assert name in vis
-        for name in ("gemini", "whisper", "wcpp", "ollama"):
+        for name in ("gemini", "elevenlabs", "whisper", "wcpp", "ollama"):
             assert f"{name}_sep" in vis
         assert "gpu_sep" not in vis  # last section has no trailing separator
+
+    def test_elevenlabs_transcription_with_gemini_summaries(self):
+        vis = compute_section_visibility("elevenlabs", "gemini")
+        assert vis["elevenlabs"] is True
+        assert vis["gemini"] is True  # still needed for summaries
+        assert vis["gpu"] is False  # cloud service, no local GPU engine
+        assert vis["gemini_sep"] is True  # elevenlabs follows it
+        assert vis["elevenlabs_sep"] is False  # nothing visible after it
+
+    def test_elevenlabs_with_ollama_hides_gemini(self):
+        vis = compute_section_visibility("elevenlabs", "ollama")
+        assert vis["gemini"] is False
+        assert vis["elevenlabs"] is True
+        assert vis["ollama"] is True
+        assert vis["elevenlabs_sep"] is True

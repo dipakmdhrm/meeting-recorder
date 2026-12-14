@@ -39,6 +39,14 @@ def create_transcription_provider(config: dict[str, Any]) -> TranscriptionProvid
             thinking_level=config.get("gemini_thinking_level", DEFAULT_GEMINI_THINKING_LEVEL),
         )
 
+    if service == "elevenlabs":
+        from .providers.elevenlabs import ElevenLabsProvider
+
+        return ElevenLabsProvider(
+            api_key=config["elevenlabs_api_key"],
+            timeout_minutes=config.get("llm_request_timeout_minutes", 5),
+        )
+
     if service == "whisper":
         from .providers.whisper import WhisperProvider
 

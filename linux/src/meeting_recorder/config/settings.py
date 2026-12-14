@@ -228,13 +228,16 @@ def get(key: str, default: Any = None) -> Any:
 
 
 def api_key_error(config: dict[str, Any]) -> str | None:
-    """Hard pre-flight check: a Gemini service is selected but no key is set."""
+    """Hard pre-flight check: a cloud service is selected but its key is not set."""
     uses_gemini = "gemini" in (
         config.get("transcription_service", "gemini"),
         config.get("summarization_service", "gemini"),
     )
     if uses_gemini and not config.get("gemini_api_key"):
         return "Gemini API key is not configured. Please open Settings."
+    uses_elevenlabs = config.get("transcription_service") == "elevenlabs"
+    if uses_elevenlabs and not config.get("elevenlabs_api_key"):
+        return "ElevenLabs API key is not configured. Please open Settings."
     return None
 
 
@@ -258,5 +261,24 @@ def gemini_key_warning(config: dict[str, Any]) -> str | None:
         return (
             "The Gemini API key does not look like a Google API key "
             '(expected to start with "AIza"). Double-check it in Settings.'
+        )
+    return None
+
+
+def elevenlabs_key_warning(config: dict[str, Any]) -> str | None:
+    """Return a human-readable warning if the configured ElevenLabs key looks wrong.
+
+    Pure (unit-testable), a *format* check only, like ``gemini_key_warning``.
+    ElevenLabs API keys start with "sk_".
+    """
+    if config.get("transcription_service") != "elevenlabs":
+        return None
+    key = (config.get("elevenlabs_api_key") or "").strip()
+    if not key:
+        return "ElevenLabs is selected for transcription but no API key is set."
+    if not key.startswith("sk_") or len(key) < 20:
+        return (
+            "The ElevenLabs API key does not look like an ElevenLabs key "
+            '(expected to start with "sk_"). Double-check it in Settings.'
         )
     return None

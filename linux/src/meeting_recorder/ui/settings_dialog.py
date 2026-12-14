@@ -179,11 +179,16 @@ class SettingsDialog(Adw.Window):
         self._save()
         # Cheap format check so a pasted-wrong API key surfaces now instead of
         # as a failed job at the end of a meeting. Non-blocking: still saves.
-        warning = settings.gemini_key_warning(self._store.load())
-        if warning:
+        saved = self._store.load()
+        warnings = [
+            w
+            for w in (settings.gemini_key_warning(saved), settings.elevenlabs_key_warning(saved))
+            if w
+        ]
+        if warnings:
             alert = Gtk.AlertDialog()
             alert.set_message("API Key Warning")
-            alert.set_detail(warning)
+            alert.set_detail("\n\n".join(warnings))
             alert.set_buttons(["OK"])
             alert.show(self.get_transient_for())
         if self._on_saved is not None:

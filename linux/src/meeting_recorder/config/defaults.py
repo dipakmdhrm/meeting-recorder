@@ -14,7 +14,7 @@ CONFIG_DIR = "~/.config/meeting-recorder"
 CONFIG_FILE = "~/.config/meeting-recorder/config.json"
 DEFAULT_OUTPUT_FOLDER = "~/meetings"
 
-TRANSCRIPTION_SERVICES = ["gemini", "whisper", "whisper_cpp"]
+TRANSCRIPTION_SERVICES = ["gemini", "elevenlabs", "whisper", "whisper_cpp"]
 SUMMARIZATION_SERVICES = ["gemini", "ollama"]
 
 # Allowed LLM request timeout values (minutes). Gemini 4 Carbon's docs recommend
