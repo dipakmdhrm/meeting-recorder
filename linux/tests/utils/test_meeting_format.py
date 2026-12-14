@@ -62,3 +62,17 @@ class TestFormatMeetingSubtitle:
     def test_zero_duration_is_still_shown(self):
         subtitle = format_meeting_subtitle(datetime(2026, 3, 2, 14, 30), 0)
         assert subtitle.endswith("  ·  0m")
+
+
+class TestSubtitleCost:
+    def test_cost_is_appended_last(self):
+        text = format_meeting_subtitle(datetime(2026, 12, 14, 23, 19), 3720, "$0.14 est.")
+        assert text.endswith("1h 2m  ·  $0.14 est.")
+
+    def test_no_cost_reads_exactly_as_before(self):
+        when = datetime(2026, 12, 14, 23, 19)
+        assert format_meeting_subtitle(when, 3720, "") == format_meeting_subtitle(when, 3720)
+
+    def test_cost_without_duration(self):
+        text = format_meeting_subtitle(datetime(2026, 12, 14, 23, 19), None, "<$0.01 est.")
+        assert text.endswith("PM  ·  <$0.01 est.")

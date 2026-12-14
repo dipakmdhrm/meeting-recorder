@@ -17,7 +17,14 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from meeting_recorder.config import settings
 from meeting_recorder.config.defaults import TITLE_PROMPT
-from meeting_recorder.processing.usage import append_usage, with_stage
+from meeting_recorder.processing.usage import (
+    append_usage,
+    read_usage,
+    summarize_usage,
+    totals_cost_text,
+    usage_breakdown_lines,
+    with_stage,
+)
 from meeting_recorder.utils.meeting_format import format_meeting_subtitle
 from meeting_recorder.utils.meeting_scanner import (
     Meeting,
@@ -152,12 +159,9 @@ class MeetingExplorer(Gtk.Box):
         # label for double-click editing (see _add_meeting_row's gesture below).
         title_box.append(primary_label)
 
-        # Secondary line: weekday, date, time, duration
-        secondary_text = format_meeting_subtitle(meeting.date, meeting.duration_seconds)
+        # Secondary line: weekday, date, time, duration, estimated AI cost
         secondary_label = Gtk.Label(xalign=0)
-        secondary_label.set_markup(
-            f'<span size="small" foreground="gray">{GLib.markup_escape_text(secondary_text)}</span>'
-        )
+        self._set_subtitle(secondary_label, meeting)
         title_box.append(secondary_label)
 
         row.append(title_box)
@@ -215,6 +219,13 @@ class MeetingExplorer(Gtk.Box):
             )
             row.append(summarize_btn)
             row_data["summarize_btn"] = summarize_btn
+
+        # AI usage button — only for meetings with recorded usage
+        usage_slot = Gtk.Box()
+        usage_slot.set_valign(Gtk.Align.CENTER)
+        row.append(usage_slot)
+        row_data["usage_slot"] = usage_slot
+        self._fill_usage_slot(row_data)
 
         # Rename button
         rename_btn = Gtk.Button(icon_name="document-edit-symbolic")
@@ -497,6 +508,10 @@ class MeetingExplorer(Gtk.Box):
 
             if title:
                 row_data["primary_label"].set_text(title)
+                # The title call was just recorded; show the updated cost.
+                meeting.usage_totals = summarize_usage(read_usage(meeting.path))
+                self._set_subtitle(row_data["secondary_label"], meeting)
+                self._fill_usage_slot(row_data)
             else:
                 # Show error and restore AI button
                 escaped = GLib.markup_escape_text(error or "Unknown error")
@@ -506,6 +521,74 @@ class MeetingExplorer(Gtk.Box):
                 ai_box.append(row_data["ai_btn"])
 
         threading.Thread(target=_bg, daemon=True).start()
+
+    # -- AI usage --------------------------------------------------------------
+
+    @staticmethod
+    def _set_subtitle(label: Gtk.Label, meeting: Meeting) -> None:
+        text = format_meeting_subtitle(
+            meeting.date, meeting.duration_seconds, totals_cost_text(meeting.usage_totals)
+        )
+        label.set_markup(
+            f'<span size="small" foreground="gray">{GLib.markup_escape_text(text)}</span>'
+        )
+
+    def _fill_usage_slot(self, row_data: dict) -> None:
+        slot = row_data["usage_slot"]
+        remove_all_children(slot)
+        if row_data["meeting"].usage_totals is None:
+            return
+        btn = Gtk.Button(icon_name="dialog-information-symbolic")
+        btn.add_css_class("flat")
+        btn.set_tooltip_text("AI usage and estimated cost")
+        btn.connect("clicked", lambda b, rd=row_data: self._show_usage_popover(b, rd["meeting"]))
+        slot.append(btn)
+
+    @staticmethod
+    def _show_usage_popover(button: Gtk.Button, meeting: Meeting) -> None:
+        """List every recorded AI call for the meeting, read fresh from usage.json."""
+        records = read_usage(meeting.path)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        for margin in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{margin}")(10)
+
+        heading = Gtk.Label(xalign=0)
+        heading.set_markup("<b>AI usage</b>")
+        box.append(heading)
+
+        lines = usage_breakdown_lines(records) or ["No AI usage recorded."]
+        calls = Gtk.Label(label="\n".join(lines), xalign=0)
+        calls.add_css_class("monospace")
+        calls.set_selectable(True)
+        box.append(calls)
+
+        totals = summarize_usage(records)
+        if totals is not None:
+            total = Gtk.Label(xalign=0)
+            total.set_markup(
+                f"<b>Total:</b> {GLib.markup_escape_text(totals_cost_text(totals))}"
+                f" across {totals.calls} call{'s' if totals.calls != 1 else ''}"
+            )
+            box.append(total)
+
+        note = Gtk.Label(
+            label=(
+                "Estimated at paid-tier list prices; free-tier usage costs nothing. "
+                "Only calls made since usage tracking was added are listed."
+            ),
+            xalign=0,
+            wrap=True,
+            max_width_chars=60,
+        )
+        note.add_css_class("dim-label")
+        note.add_css_class("caption")
+        box.append(note)
+
+        popover = Gtk.Popover()
+        popover.set_child(box)
+        popover.set_parent(button)
+        popover.connect("closed", lambda p: p.unparent())
+        popover.popup()
 
     @staticmethod
     def _build_title_provider(config: dict, on_usage=None):

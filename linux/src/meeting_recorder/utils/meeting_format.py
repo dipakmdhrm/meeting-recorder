@@ -22,9 +22,17 @@ def format_duration(seconds: int) -> str:
     return f"{seconds // 60}m"
 
 
-def format_meeting_subtitle(date: datetime, duration_seconds: int | None = None) -> str:
-    """Build the secondary line of a Library row: weekday, date, time, duration."""
+def format_meeting_subtitle(
+    date: datetime, duration_seconds: int | None = None, cost_text: str = ""
+) -> str:
+    """Build the secondary line of a Library row: weekday, date, time, duration, cost.
+
+    ``cost_text`` (e.g. "$0.14 est.") is omitted when empty, so meetings with no
+    recorded AI usage read exactly as before.
+    """
     parts = [format_meeting_datetime(date)]
     if duration_seconds is not None:
         parts.append(format_duration(duration_seconds))
+    if cost_text:
+        parts.append(cost_text)
     return _SEPARATOR.join(parts)
