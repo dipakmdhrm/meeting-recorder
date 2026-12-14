@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from ..config.defaults import DEFAULT_GEMINI_MODEL
+from ..config.defaults import DEFAULT_GEMINI_MODEL, DEFAULT_GEMINI_THINKING_LEVEL
 
 
 @runtime_checkable
@@ -36,6 +36,7 @@ def create_transcription_provider(config: dict[str, Any]) -> TranscriptionProvid
             model=config.get("gemini_transcription_model", DEFAULT_GEMINI_MODEL),
             transcription_prompt=config.get("transcription_prompt", ""),
             timeout_minutes=config.get("llm_request_timeout_minutes", 3),
+            thinking_level=config.get("gemini_thinking_level", DEFAULT_GEMINI_THINKING_LEVEL),
         )
 
     if service == "whisper":

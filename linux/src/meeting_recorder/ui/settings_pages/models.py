@@ -21,7 +21,9 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
 from meeting_recorder.config.defaults import (
+    DEFAULT_GEMINI_THINKING_LEVEL,
     GEMINI_MODELS,
+    GEMINI_THINKING_LEVELS,
     LLM_TIMEOUT_OPTIONS,
     OLLAMA_DEFAULT_HOST,
     OLLAMA_MODEL_INFO,
@@ -56,6 +58,13 @@ from ...utils.gtk_compat import remove_all_children
 from ..model_row_grid import ModelRowGrid
 from ..settings_visibility import compute_section_visibility
 from .widgets import IdComboRow, action_row, install_button, make_scroll_page
+
+_THINKING_LEVEL_LABELS = {
+    "default": "Model default",
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+}
 
 _SERVICE_LABELS = {
     "gemini": "Google Gemini",
@@ -205,6 +214,17 @@ class ModelsPage:
             self._cfg.get("gemini_summarization_model", GEMINI_MODELS[0]),
         )
         group.add(self._gemini_ss_model_combo)
+
+        self._thinking_combo = IdComboRow(
+            "Thinking level",
+            GEMINI_THINKING_LEVELS,
+            [_THINKING_LEVEL_LABELS[level] for level in GEMINI_THINKING_LEVELS],
+            self._cfg.get("gemini_thinking_level", DEFAULT_GEMINI_THINKING_LEVEL),
+        )
+        self._thinking_combo.set_subtitle(
+            "Lower levels are faster and cheaper; thinking tokens are billed as output"
+        )
+        group.add(self._thinking_combo)
 
         t_ids = [str(m) for m in LLM_TIMEOUT_OPTIONS]
         self._timeout_combo = IdComboRow(
@@ -670,6 +690,9 @@ class ModelsPage:
         )
         cfg["gemini_summarization_model"] = (
             self._gemini_ss_model_combo.get_active_id() or GEMINI_MODELS[0]
+        )
+        cfg["gemini_thinking_level"] = (
+            self._thinking_combo.get_active_id() or DEFAULT_GEMINI_THINKING_LEVEL
         )
         cfg["llm_request_timeout_minutes"] = int(self._timeout_combo.get_active_id() or "3")
         # These combos only exist once the corresponding opt-in engine is

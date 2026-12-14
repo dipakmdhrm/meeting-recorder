@@ -71,3 +71,104 @@ def test_max_tokens_finish_reason_still_raises():
     response = _response("partial…", finish_reason=types.FinishReason.MAX_TOKENS)
     with pytest.raises(RuntimeError, match="truncated"):
         _require_text(response, "transcription")
+
+
+# ── thinking level ────────────────────────────────────────────────────────────
+
+
+from meeting_recorder.processing.providers.gemini import (  # noqa: E402
+    GeminiProvider,
+    _generate_config,
+)
+from meeting_recorder.processing.summarization import (  # noqa: E402
+    create_summarization_provider,
+)
+from meeting_recorder.processing.transcription import (  # noqa: E402
+    create_transcription_provider,
+)
+
+
+class _FakeModels:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def generate_content(self, **kwargs):
+        self.calls.append(kwargs)
+        return _response("output")
+
+
+class _FakeFiles:
+    def upload(self, **kwargs):
+        from google.genai import types
+
+        return SimpleNamespace(name="files/1", state=types.FileState.ACTIVE)
+
+
+def _provider_with_fake_client(**kwargs) -> tuple[GeminiProvider, _FakeModels]:
+    provider = GeminiProvider(api_key="AIza-test", **kwargs)
+    models = _FakeModels()
+    provider._client = SimpleNamespace(models=models, files=_FakeFiles())
+    return provider, models
+
+
+@pytest.mark.parametrize("level", ["low", "medium", "high"])
+def test_generate_config_sends_explicit_thinking_level(level):
+    config = _generate_config(60_000, level)
+    assert config["thinking_config"] == {"thinking_level": level}
+
+
+@pytest.mark.parametrize("level", ["default", "", "bogus"])
+def test_generate_config_omits_thinking_for_model_default(level):
+    assert "thinking_config" not in _generate_config(60_000, level)
+
+
+def test_generate_config_includes_temperature_only_when_given():
+    assert "temperature" not in _generate_config(60_000, "low")
+    assert _generate_config(60_000, "low", temperature=0)["temperature"] == 0
+
+
+def test_generate_config_keeps_output_budget_and_timeout():
+    config = _generate_config(90_000, "low")
+    assert config["max_output_tokens"] == 65_536
+    assert config["http_options"] == {"timeout": 90_000}
+
+
+def test_summarize_sends_thinking_level():
+    provider, models = _provider_with_fake_client(thinking_level="medium")
+
+    provider.summarize("a transcript")
+
+    assert models.calls[0]["config"]["thinking_config"] == {"thinking_level": "medium"}
+
+
+def test_transcribe_sends_thinking_level_and_temperature(tmp_path):
+    pytest.importorskip("google.genai")
+    audio = tmp_path / "recording.mp3"
+    audio.write_bytes(b"fake")
+    provider, models = _provider_with_fake_client(thinking_level="low")
+
+    provider.transcribe(audio)
+
+    config = models.calls[0]["config"]
+    assert config["thinking_config"] == {"thinking_level": "low"}
+    assert config["temperature"] == 0
+
+
+def test_provider_defaults_to_low_thinking():
+    provider, models = _provider_with_fake_client()
+
+    provider.summarize("a transcript")
+
+    assert models.calls[0]["config"]["thinking_config"] == {"thinking_level": "low"}
+
+
+@pytest.mark.parametrize("factory", [create_transcription_provider, create_summarization_provider])
+def test_factories_pass_configured_thinking_level(factory):
+    provider = factory({"gemini_api_key": "AIza-test", "gemini_thinking_level": "default"})
+    assert provider._thinking_level == "default"
+
+
+@pytest.mark.parametrize("factory", [create_transcription_provider, create_summarization_provider])
+def test_factories_default_to_low_thinking(factory):
+    provider = factory({"gemini_api_key": "AIza-test"})
+    assert provider._thinking_level == "low"

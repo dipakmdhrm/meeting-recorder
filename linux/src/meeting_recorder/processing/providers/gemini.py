@@ -14,6 +14,7 @@ from typing import Any
 
 from ...config.defaults import (
     DEFAULT_GEMINI_MODEL,
+    DEFAULT_GEMINI_THINKING_LEVEL,
     GEMINI_TRANSCRIPTION_PROMPT,
     SUMMARIZATION_PROMPT,
 )
@@ -32,6 +33,9 @@ _TRANSCRIPTION_TEMPERATURE = 0
 # Request the maximum output tokens so long transcripts are never silently truncated.
 # The API caps this at the model's own limit, so it is safe to set high.
 _MAX_OUTPUT_TOKENS = 65_536
+
+# Levels sent as thinking_config; anything else leaves the model's default.
+_THINKING_LEVELS = ("low", "medium", "high")
 
 
 def _require_text(response: Any, context: str) -> str:
@@ -58,9 +62,10 @@ def _require_text(response: Any, context: str) -> str:
                 if finish_reason == types.FinishReason.MAX_TOKENS:
                     _truncation_error = RuntimeError(
                         f"Gemini output was truncated ({context}): "
-                        "the response hit the token limit. "
-                        "Try a shorter recording, or switch to gemini-2.5-flash / gemini-2.5-pro "
-                        "which support up to 65,536 output tokens."
+                        "the response hit the model's output limit, which includes thinking "
+                        "tokens. Lower the thinking level in Settings, use a shorter recording, "
+                        "or pick a model with a higher limit (Gemini 4 Carbon allows 32,768 "
+                        "output tokens; the other models allow 65,536)."
                     )
             except ImportError:
                 pass
@@ -74,6 +79,27 @@ def _require_text(response: Any, context: str) -> str:
         feedback = getattr(response, "prompt_feedback", None)
         raise RuntimeError(f"Gemini returned no text for {context}. prompt_feedback={feedback}")
     return str(text).strip()
+
+
+def _generate_config(
+    timeout_ms: int,
+    thinking_level: str,
+    temperature: float | None = None,
+) -> dict[str, Any]:
+    """Build the ``generate_content`` config shared by transcription and summarization.
+
+    Pure. ``thinking_config`` is sent only for an explicit level; "default" (or any
+    unrecognised value) sends none, so each model keeps its own default.
+    """
+    config: dict[str, Any] = {
+        "max_output_tokens": _MAX_OUTPUT_TOKENS,
+        "http_options": {"timeout": timeout_ms},
+    }
+    if temperature is not None:
+        config["temperature"] = temperature
+    if thinking_level in _THINKING_LEVELS:
+        config["thinking_config"] = {"thinking_level": thinking_level}
+    return config
 
 
 def _wrap_timeout(exc: Exception, context: str, timeout_ms: int) -> Exception:
@@ -105,6 +131,7 @@ class GeminiProvider:
         transcription_prompt: str = "",
         summarization_prompt: str = "",
         timeout_minutes: int = 3,
+        thinking_level: str = DEFAULT_GEMINI_THINKING_LEVEL,
     ) -> None:
         self._api_key = api_key
         self._model = model
@@ -112,6 +139,7 @@ class GeminiProvider:
         self._transcription_prompt = transcription_prompt or GEMINI_TRANSCRIPTION_PROMPT
         self._summarization_prompt = summarization_prompt or SUMMARIZATION_PROMPT
         self._generate_timeout_ms = timeout_minutes * 60_000
+        self._thinking_level = thinking_level
         self._client: Any = None
 
     def _get_client(self) -> Any:
@@ -163,11 +191,11 @@ class GeminiProvider:
                 lambda: client.models.generate_content(
                     model=self._model,
                     contents=[uploaded, self._transcription_prompt],
-                    config={
-                        "temperature": _TRANSCRIPTION_TEMPERATURE,
-                        "max_output_tokens": _MAX_OUTPUT_TOKENS,
-                        "http_options": {"timeout": self._generate_timeout_ms},
-                    },
+                    config=_generate_config(
+                        self._generate_timeout_ms,
+                        self._thinking_level,
+                        temperature=_TRANSCRIPTION_TEMPERATURE,
+                    ),
                 ),
                 description="Gemini transcription",
             )
@@ -200,10 +228,7 @@ class GeminiProvider:
                 lambda: client.models.generate_content(
                     model=self._model,
                     contents=[prompt],
-                    config={
-                        "max_output_tokens": _MAX_OUTPUT_TOKENS,
-                        "http_options": {"timeout": self._generate_timeout_ms},
-                    },
+                    config=_generate_config(self._generate_timeout_ms, self._thinking_level),
                 ),
                 description="Gemini summarization",
             )
