@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.task_runner import CancelToken
+from .usage import UsageRecord, append_usage, with_stage
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,10 @@ class Pipeline:
         self._transcript_path = transcript_path
         self._notes_path = notes_path
         self._on_status = on_status
+        # Usage of every successful AI call this run made, also appended to the
+        # meeting folder's usage.json as each call completes (so a later failure
+        # still leaves the cost of the calls that did happen on record).
+        self.usage_records: list[UsageRecord] = []
 
     def run(self, cancel_token: CancelToken | None = None) -> None:
         """Execute the pipeline. Raises on failure, PipelineCancelled on cancel.
@@ -59,6 +64,18 @@ class Pipeline:
     def _check_cancelled(cancel_token: CancelToken | None) -> None:
         if cancel_token is not None and cancel_token.cancelled:
             raise PipelineCancelled()
+
+    def _meeting_dir(self) -> Path | None:
+        for path in (self._transcript_path, self._notes_path, self._audio_path):
+            if path is not None:
+                return path.parent
+        return None
+
+    def _record_usage(self, record: UsageRecord) -> None:
+        self.usage_records.append(record)
+        meeting_dir = self._meeting_dir()
+        if meeting_dir is not None:
+            append_usage(meeting_dir, record)
 
     def _maybe_unload(self, provider: object, label: str) -> None:
         """Free the provider's model from GPU/CPU memory if it supports it."""
@@ -100,7 +117,7 @@ class Pipeline:
                 unload_all_models(ollama_host)
 
         # Transcription
-        ts_provider = create_transcription_provider(self._config)
+        ts_provider = create_transcription_provider(self._config, on_usage=self._record_usage)
         transcript = ts_provider.transcribe(
             audio_path=audio_path,
             on_status=self._on_status,
@@ -112,7 +129,7 @@ class Pipeline:
         self._check_cancelled(cancel_token)
 
         # Summarization
-        ss_provider = create_summarization_provider(self._config)
+        ss_provider = create_summarization_provider(self._config, on_usage=self._record_usage)
         notes = ss_provider.summarize(transcript, on_status=self._on_status)
 
         # Free summarization model from memory once done.
@@ -156,7 +173,8 @@ class Pipeline:
                 {
                     **self._config,
                     "summarization_prompt": self._config.get("title_prompt") or TITLE_PROMPT,
-                }
+                },
+                on_usage=with_stage(self._record_usage, "title"),
             )
             title = provider.summarize(notes)
             title = title.strip().strip('"').strip("'").strip()

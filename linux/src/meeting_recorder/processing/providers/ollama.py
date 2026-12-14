@@ -15,6 +15,7 @@ from typing import Any
 
 from ...config.defaults import OLLAMA_DEFAULT_HOST, SUMMARIZATION_PROMPT
 from ...core.retry import retry_on_transient
+from ..usage import OnUsage, new_record, report_usage
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,11 @@ def _read_error_detail(exc: urllib.error.HTTPError) -> str:
     except Exception:
         detail = ""
     return detail or f"HTTP {exc.code}"
+
+
+def _count(data: dict[str, Any], key: str) -> int | None:
+    value = data.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def get_loaded_models(host: str) -> list[str]:
@@ -71,6 +77,7 @@ class OllamaProvider:
         timeout_minutes: int = 10,
         http_open: Callable[..., Any] | None = None,
         retry_sleep_fn: Callable[[float], None] | None = None,
+        on_usage: OnUsage | None = None,
     ) -> None:
         self._model = model
         self._host = host.rstrip("/")
@@ -79,6 +86,7 @@ class OllamaProvider:
         # Injectable for tests, mirroring services.ollama_service.OllamaClient.
         self._http_open = http_open or urllib.request.urlopen
         self._retry_sleep = retry_sleep_fn or time.sleep
+        self._on_usage = on_usage
 
     def summarize(
         self,
@@ -137,6 +145,17 @@ class OllamaProvider:
             raise RuntimeError("Ollama returned an invalid response format.")
         if data.get("error"):
             raise RuntimeError(f"Ollama error: {data['error']}")
+
+        report_usage(
+            self._on_usage,
+            lambda: new_record(
+                "summarization",
+                "ollama",
+                self._model,
+                input_tokens=_count(data, "prompt_eval_count"),
+                output_tokens=_count(data, "eval_count"),
+            ),
+        )
 
         # "response": null must read as empty (str(None) would be truthy "None").
         response = str(data.get("response") or "").strip()

@@ -267,3 +267,37 @@ def test_factory_builds_elevenlabs_provider():
     assert isinstance(provider, ElevenLabsProvider)
     assert provider._api_key == "sk_test"
     assert provider._timeout == 600
+
+
+class TestUsage:
+    def test_reports_audio_length_and_cost(self, audio):
+        seen = []
+        provider = _provider(FakeHttp({**_OK, "audio_duration_secs": 1800.0}), on_usage=seen.append)
+
+        provider.transcribe(audio)
+
+        [record] = seen
+        assert (record.stage, record.service, record.model) == (
+            "transcription",
+            "elevenlabs",
+            "scribe_v3",
+        )
+        assert record.audio_seconds == 1800.0
+        assert record.cost_usd == pytest.approx(0.10)
+
+    def test_empty_transcript_is_still_recorded(self, audio):
+        seen = []
+        provider = _provider(
+            FakeHttp({"words": [], "audio_duration_secs": 5}), on_usage=seen.append
+        )
+
+        with pytest.raises(RuntimeError):
+            provider.transcribe(audio)
+        assert len(seen) == 1
+
+    def test_failing_sink_does_not_break_transcription(self, audio):
+        def broken(_record):
+            raise OSError("disk full")
+
+        provider = _provider(FakeHttp(_OK), on_usage=broken)
+        assert provider.transcribe(audio) == "[00:00:01] **Marques:** Yo."

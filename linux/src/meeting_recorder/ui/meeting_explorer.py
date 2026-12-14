@@ -17,6 +17,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from meeting_recorder.config import settings
 from meeting_recorder.config.defaults import TITLE_PROMPT
+from meeting_recorder.processing.usage import append_usage, with_stage
 from meeting_recorder.utils.meeting_format import format_meeting_subtitle
 from meeting_recorder.utils.meeting_scanner import (
     Meeting,
@@ -457,8 +458,13 @@ class MeetingExplorer(Gtk.Box):
                 if service == "gemini" and not cfg.get("gemini_api_key"):
                     raise RuntimeError("Gemini API key is not configured. Please open Settings.")
 
-                # Construct provider directly with title prompt
-                provider = self._build_title_provider(cfg)
+                # Construct provider directly with title prompt. The call's usage is
+                # appended to this meeting's usage.json before the folder is renamed.
+                meeting_dir = meeting.path
+                provider = self._build_title_provider(
+                    cfg,
+                    on_usage=with_stage(lambda record: append_usage(meeting_dir, record), "title"),
+                )
                 title = provider.summarize(notes_text)
 
                 # Clean up the title
@@ -502,7 +508,7 @@ class MeetingExplorer(Gtk.Box):
         threading.Thread(target=_bg, daemon=True).start()
 
     @staticmethod
-    def _build_title_provider(config: dict):
+    def _build_title_provider(config: dict, on_usage=None):
         """Construct a summarization provider with the title-generation prompt."""
         from meeting_recorder.processing.summarization import create_summarization_provider
 
@@ -510,5 +516,6 @@ class MeetingExplorer(Gtk.Box):
             {
                 **config,
                 "summarization_prompt": config.get("title_prompt") or TITLE_PROMPT,
-            }
+            },
+            on_usage=on_usage,
         )

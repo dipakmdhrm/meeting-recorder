@@ -184,3 +184,80 @@ def test_default_config_sets_both_thinking_levels_to_low():
     assert DEFAULT_CONFIG["gemini_transcription_thinking_level"] == "low"
     assert DEFAULT_CONFIG["gemini_summarization_thinking_level"] == "low"
     assert "gemini_thinking_level" not in DEFAULT_CONFIG
+
+
+# ── usage ─────────────────────────────────────────────────────────────────────
+
+
+def _usage_response(text="output", finish_reason="STOP"):
+    response = _response(text, out_tokens=800, finish_reason=finish_reason)
+    response.usage_metadata.thoughts_token_count = 1200
+    response.usage_metadata.cached_content_token_count = None
+    response.model_version = "gemini-4-carbon"
+    return response
+
+
+def _provider_returning(response, **kwargs) -> GeminiProvider:
+    provider = GeminiProvider(api_key="AIza-test", model="gemini-4-carbon", **kwargs)
+    provider._client = SimpleNamespace(
+        models=SimpleNamespace(generate_content=lambda **_: response), files=_FakeFiles()
+    )
+    return provider
+
+
+def test_summarize_reports_usage():
+    seen = []
+    provider = _provider_returning(_usage_response(), thinking_level="medium", on_usage=seen.append)
+
+    provider.summarize("a transcript")
+
+    [record] = seen
+    assert (record.stage, record.service, record.model) == (
+        "summarization",
+        "gemini",
+        "gemini-4-carbon",
+    )
+    assert record.model_version == "gemini-4-carbon"
+    assert record.thinking_level == "medium"
+    assert (record.input_tokens, record.output_tokens, record.thinking_tokens) == (1000, 800, 1200)
+    assert record.cost_usd == pytest.approx((1000 * 4.00 + 2000 * 20.00) / 1_000_000)
+
+
+def test_transcribe_reports_usage_as_transcription(tmp_path):
+    pytest.importorskip("google.genai")
+    audio = tmp_path / "recording.mp3"
+    audio.write_bytes(b"fake")
+    seen = []
+
+    _provider_returning(_usage_response(), on_usage=seen.append).transcribe(audio)
+
+    assert [r.stage for r in seen] == ["transcription"]
+
+
+def test_truncated_response_is_still_recorded():
+    pytest.importorskip("google.genai")
+    from google.genai import types
+
+    seen = []
+    response = _usage_response(finish_reason=types.FinishReason.MAX_TOKENS)
+    provider = _provider_returning(response, on_usage=seen.append)
+
+    with pytest.raises(RuntimeError, match="truncated"):
+        provider.summarize("a transcript")
+    assert len(seen) == 1
+
+
+def test_response_without_usage_metadata_records_nothing():
+    seen = []
+    response = SimpleNamespace(candidates=[], text="output", prompt_feedback=None)
+
+    _provider_returning(response, on_usage=seen.append).summarize("a transcript")
+
+    assert seen == []
+
+
+def test_failing_usage_sink_does_not_break_the_call():
+    def broken(_record):
+        raise OSError("disk full")
+
+    assert _provider_returning(_usage_response(), on_usage=broken).summarize("x") == "output"

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core.retry import retry_on_transient
+from ..usage import OnUsage, new_record, report_usage
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +121,13 @@ def _timestamp(seconds: float) -> str:
     return f"{total // 3600:02d}:{total % 3600 // 60:02d}:{total % 60:02d}"
 
 
+def _audio_seconds(response: Mapping[str, Any]) -> float | None:
+    value = response.get("audio_duration_secs")
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
 def _error_detail(exc: urllib.error.HTTPError) -> str:
     """Extract ElevenLabs' error message (``detail`` as text or {message}), if any."""
     try:
@@ -141,6 +149,7 @@ class ElevenLabsProvider:
         http_open: Callable[..., Any] | None = None,
         retry_sleep_fn: Callable[[float], None] | None = None,
         boundary_fn: Callable[[], str] | None = None,
+        on_usage: OnUsage | None = None,
     ) -> None:
         self._api_key = api_key
         self._timeout = timeout_minutes * 60
@@ -148,6 +157,7 @@ class ElevenLabsProvider:
         self._http_open = http_open or urllib.request.urlopen
         self._retry_sleep = retry_sleep_fn or time.sleep
         self._boundary = boundary_fn or (lambda: uuid.uuid4().hex)
+        self._on_usage = on_usage
 
     def transcribe(
         self,
@@ -200,6 +210,16 @@ class ElevenLabsProvider:
 
         if not isinstance(data, dict):
             raise RuntimeError("ElevenLabs returned an invalid response format.")
+        # Billed by audio length, even if the transcript turns out empty.
+        report_usage(
+            self._on_usage,
+            lambda: new_record(
+                "transcription",
+                "elevenlabs",
+                _FORM_FIELDS["model_id"],
+                audio_seconds=_audio_seconds(data),
+            ),
+        )
         transcript = format_scribe_transcript(data)
         if not transcript:
             raise RuntimeError("ElevenLabs returned an empty transcript.")

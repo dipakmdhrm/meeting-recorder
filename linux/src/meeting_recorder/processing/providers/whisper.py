@@ -12,6 +12,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ..usage import OnUsage, new_record, report_usage
+
 logger = logging.getLogger(__name__)
 
 
@@ -33,8 +35,9 @@ def _detect_device() -> tuple[str, str]:
 class WhisperProvider:
     """Transcribes audio locally using faster-whisper (GPU if available, else CPU)."""
 
-    def __init__(self, model: str = "large-v3-turbo") -> None:
+    def __init__(self, model: str = "large-v3-turbo", on_usage: OnUsage | None = None) -> None:
         self._model_name = model
+        self._on_usage = on_usage
         self._model: Any = None
 
     def _load_model(self) -> Any:
@@ -86,6 +89,9 @@ class WhisperProvider:
             s = int(seg.start % 60)
             lines.append(f"[{h:02d}:{m:02d}:{s:02d}] {seg.text.strip()}")
 
+        report_usage(
+            self._on_usage, lambda: new_record("transcription", "whisper", self._model_name)
+        )
         return "\n".join(lines)
 
     def unload(self) -> None:

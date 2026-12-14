@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from ..config.defaults import DEFAULT_GEMINI_MODEL, DEFAULT_GEMINI_THINKING_LEVEL
+from .usage import OnUsage
 
 
 @runtime_checkable
@@ -24,8 +25,13 @@ class TranscriptionProvider(Protocol):
         ...
 
 
-def create_transcription_provider(config: dict[str, Any]) -> TranscriptionProvider:
-    """Factory: return the configured transcription provider."""
+def create_transcription_provider(
+    config: dict[str, Any], on_usage: OnUsage | None = None
+) -> TranscriptionProvider:
+    """Factory: return the configured transcription provider.
+
+    ``on_usage`` receives one usage record per successful API call.
+    """
     service = config.get("transcription_service", "gemini")
 
     if service == "gemini":
@@ -39,6 +45,7 @@ def create_transcription_provider(config: dict[str, Any]) -> TranscriptionProvid
             thinking_level=config.get(
                 "gemini_transcription_thinking_level", DEFAULT_GEMINI_THINKING_LEVEL
             ),
+            on_usage=on_usage,
         )
 
     if service == "elevenlabs":
@@ -47,6 +54,7 @@ def create_transcription_provider(config: dict[str, Any]) -> TranscriptionProvid
         return ElevenLabsProvider(
             api_key=config["elevenlabs_api_key"],
             timeout_minutes=config.get("llm_request_timeout_minutes", 5),
+            on_usage=on_usage,
         )
 
     if service == "whisper":
@@ -54,6 +62,7 @@ def create_transcription_provider(config: dict[str, Any]) -> TranscriptionProvid
 
         return WhisperProvider(
             model=config.get("whisper_model", "large-v3-turbo"),
+            on_usage=on_usage,
         )
 
     if service == "whisper_cpp":
@@ -61,6 +70,7 @@ def create_transcription_provider(config: dict[str, Any]) -> TranscriptionProvid
 
         return WhisperCppProvider(
             model=config.get("whisper_cpp_model", "large-v3-turbo"),
+            on_usage=on_usage,
         )
 
     raise ValueError(f"Unknown transcription service: {service!r}")

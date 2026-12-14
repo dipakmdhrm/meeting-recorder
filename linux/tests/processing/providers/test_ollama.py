@@ -148,3 +148,25 @@ class TestMalformedResponses:
         provider = _provider(lambda *a, **kw: FakeReadResponse(body))
         with pytest.raises(RuntimeError, match="empty response"):
             provider.summarize("transcript")
+
+
+class TestUsage:
+    def test_reports_token_counts_at_no_cost(self):
+        seen = []
+        body = {"response": "notes", "prompt_eval_count": 1200, "eval_count": 300}
+        provider = OllamaProvider(
+            model="phi4-mini",
+            http_open=lambda req, timeout: FakeReadResponse(json.dumps(body).encode()),
+            on_usage=seen.append,
+        )
+
+        provider.summarize("transcript")
+
+        [record] = seen
+        assert (record.stage, record.service, record.model) == (
+            "summarization",
+            "ollama",
+            "phi4-mini",
+        )
+        assert (record.input_tokens, record.output_tokens) == (1200, 300)
+        assert record.cost_usd == 0.0
