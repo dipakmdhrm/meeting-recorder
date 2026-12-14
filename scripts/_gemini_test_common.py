@@ -11,7 +11,10 @@ Not a test script itself — it has no ``__main__``.
 
 from __future__ import annotations
 
+import functools
+import logging
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -70,6 +73,75 @@ def load_gemini_config(overrides: dict[str, Any]) -> dict[str, Any]:
         )
 
     return config
+
+
+# One entry per Gemini SDK call made in this process, filled by ``enable_diagnostics``.
+_calls: list[dict[str, Any]] = []
+
+
+def enable_diagnostics(thinking_level: str | None = None) -> None:
+    """Turn on INFO logging and record the timing and token usage of every Gemini SDK call.
+
+    The provider logs token usage and retry warnings through ``logging``, which stays silent
+    unless configured. The recorder also captures what that log line omits: thinking tokens
+    and ``model_version``, the concrete model that served the request (useful for aliases).
+    Failed calls are recorded too, so transient-error retries show up as extra entries.
+
+    ``thinking_level`` (e.g. ``"low"``), when given, is added to every ``generate_content``
+    request, so models can be compared at a fixed thinking level without changing app code.
+    """
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    from google.genai import files, models
+
+    _record_calls(files.Files, "upload")
+    _record_calls(models.Models, "generate_content", thinking_level)
+
+
+def _record_calls(cls: type, name: str, thinking_level: str | None = None) -> None:
+    original = getattr(cls, name)
+
+    @functools.wraps(original)
+    def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+        entry: dict[str, Any] = {"call": name}
+        if "model" in kwargs:
+            entry["model"] = kwargs["model"]
+        if thinking_level:
+            config = dict(kwargs.get("config") or {})
+            config["thinking_config"] = {"thinking_level": thinking_level}
+            kwargs["config"] = config
+            entry["thinking_level"] = thinking_level
+        started = time.monotonic()
+        try:
+            result = original(self, *args, **kwargs)
+        except Exception as exc:
+            entry["seconds"] = f"{time.monotonic() - started:.1f}"
+            entry["error"] = repr(exc)
+            _calls.append(entry)
+            raise
+        entry["seconds"] = f"{time.monotonic() - started:.1f}"
+        _calls.append(entry)
+        usage = getattr(result, "usage_metadata", None)
+        if usage is None:
+            return result
+        entry["model_version"] = getattr(result, "model_version", None)
+        entry["input_tokens"] = usage.prompt_token_count
+        entry["output_tokens"] = usage.candidates_token_count
+        entry["thinking_tokens"] = usage.thoughts_token_count
+        entry["cached_tokens"] = usage.cached_content_token_count
+        entry["total_tokens"] = usage.total_token_count
+        return result
+
+    setattr(cls, name, wrapper)
+
+
+def call_summary() -> dict[str, str]:
+    """Return the recorded SDK calls as ``run-info.txt`` lines (``call_1``, ``call_2``, ...)."""
+    return {
+        f"call_{i}": ", ".join(f"{key}={value}" for key, value in call.items())
+        for i, call in enumerate(_calls, start=1)
+    }
 
 
 def make_run_dir() -> Path:

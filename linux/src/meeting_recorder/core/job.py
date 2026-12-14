@@ -52,3 +52,18 @@ def actions_for_status(status: JobStatus) -> tuple[str, ...]:
     if status is JobStatus.DONE:
         return ("open_folder", "dismiss")
     return ("retry", "dismiss")
+
+
+def job_row_subtitle(status: JobStatus, error_msg: str | None = None, cost_text: str = "") -> str:
+    """Subtitle for a job row in the jobs panel. Pure.
+
+    A known cost (e.g. "$0.04 est.") is appended, also for failed jobs, which
+    may still have been billed for the calls that succeeded.
+    """
+    if status is JobStatus.DONE:
+        base = "Done"
+    elif status is JobStatus.ERROR:
+        base = f"Error: {(error_msg or 'Error')[:60]}"
+    else:
+        base = "Processing…"
+    return f"{base}  ·  {cost_text}" if cost_text else base

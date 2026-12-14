@@ -21,7 +21,9 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
 from meeting_recorder.config.defaults import (
+    DEFAULT_GEMINI_THINKING_LEVEL,
     GEMINI_MODELS,
+    GEMINI_THINKING_LEVELS,
     LLM_TIMEOUT_OPTIONS,
     OLLAMA_DEFAULT_HOST,
     OLLAMA_MODEL_INFO,
@@ -57,8 +59,16 @@ from ..model_row_grid import ModelRowGrid
 from ..settings_visibility import compute_section_visibility
 from .widgets import IdComboRow, action_row, install_button, make_scroll_page
 
+_THINKING_LEVEL_LABELS = {
+    "default": "Model default",
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+}
+
 _SERVICE_LABELS = {
     "gemini": "Google Gemini",
+    "elevenlabs": "ElevenLabs Scribe",
     "whisper": "Whisper (local)",
     "whisper_cpp": "whisper.cpp (local, GPU)",
     "ollama": "Ollama (local)",
@@ -147,17 +157,30 @@ class ModelsPage:
         )
         self._ss_combo.connect("notify::selected", lambda *_: self._update_models_visibility())
         services.add(self._ss_combo)
+
+        # Shared by the cloud services (Gemini requests, ElevenLabs uploads), so it
+        # lives here rather than in a section that may be hidden.
+        t_ids = [str(m) for m in LLM_TIMEOUT_OPTIONS]
+        self._timeout_combo = IdComboRow(
+            "Processing timeout",
+            t_ids,
+            [f"{m} min" for m in LLM_TIMEOUT_OPTIONS],
+            str(self._cfg.get("llm_request_timeout_minutes", 3)),
+        )
+        services.add(self._timeout_combo)
         box.append(services)
 
         # Each section is a Box that holds one or more preference groups, shown
         # or hidden as a unit based on the selected services.
         self._gemini_section_widget = self._build_gemini_section()
+        self._elevenlabs_section_widget = self._build_elevenlabs_section()
         self._whisper_section_widget = self._build_whisper_section()
         self._wcpp_section_widget = self._build_whisper_cpp_section()
         self._ollama_section_widget = self._build_ollama_section()
         self._gpu_section_widget = self._build_gpu_section()
         for widget in (
             self._gemini_section_widget,
+            self._elevenlabs_section_widget,
             self._whisper_section_widget,
             self._wcpp_section_widget,
             self._ollama_section_widget,
@@ -175,6 +198,7 @@ class ModelsPage:
         ss = self._ss_combo.get_active_id() or "gemini"
         vis = compute_section_visibility(ts, ss)
         self._gemini_section_widget.set_visible(vis["gemini"])
+        self._elevenlabs_section_widget.set_visible(vis["elevenlabs"])
         self._whisper_section_widget.set_visible(vis["whisper"])
         self._wcpp_section_widget.set_visible(vis["wcpp"])
         self._ollama_section_widget.set_visible(vis["ollama"])
@@ -198,6 +222,11 @@ class ModelsPage:
         )
         group.add(self._gemini_ts_model_combo)
 
+        self._gemini_ts_thinking_combo = self._thinking_combo(
+            "Transcription thinking level", "gemini_transcription_thinking_level"
+        )
+        group.add(self._gemini_ts_thinking_combo)
+
         self._gemini_ss_model_combo = IdComboRow(
             "Summarization model",
             GEMINI_MODELS,
@@ -206,15 +235,41 @@ class ModelsPage:
         )
         group.add(self._gemini_ss_model_combo)
 
-        t_ids = [str(m) for m in LLM_TIMEOUT_OPTIONS]
-        self._timeout_combo = IdComboRow(
-            "Processing timeout",
-            t_ids,
-            [f"{m} min" for m in LLM_TIMEOUT_OPTIONS],
-            str(self._cfg.get("llm_request_timeout_minutes", 3)),
+        self._gemini_ss_thinking_combo = self._thinking_combo(
+            "Summarization thinking level", "gemini_summarization_thinking_level"
         )
-        group.add(self._timeout_combo)
+        group.add(self._gemini_ss_thinking_combo)
 
+        box.append(group)
+        return box
+
+    def _thinking_combo(self, title: str, key: str) -> IdComboRow:
+        combo = IdComboRow(
+            title,
+            GEMINI_THINKING_LEVELS,
+            [_THINKING_LEVEL_LABELS[level] for level in GEMINI_THINKING_LEVELS],
+            self._cfg.get(key, DEFAULT_GEMINI_THINKING_LEVEL),
+        )
+        combo.set_subtitle("Lower is faster and cheaper; thinking tokens are billed as output")
+        return combo
+
+    # -- ElevenLabs -----------------------------------------------------
+
+    def _build_elevenlabs_section(self) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        group = Adw.PreferencesGroup(
+            title="ElevenLabs Scribe",
+            description=(
+                "Cloud transcription with speaker separation and speaker names "
+                "(Scribe v3, about $0.20 per hour of audio; the free plan includes "
+                "some hours each month). ElevenLabs may use your audio to improve "
+                "its models unless you turn this off in your ElevenLabs account "
+                "under Terms and privacy, Data use."
+            ),
+        )
+        self._elevenlabs_key_entry = Adw.PasswordEntryRow(title="API key")
+        self._elevenlabs_key_entry.set_text(self._cfg.get("elevenlabs_api_key", ""))
+        group.add(self._elevenlabs_key_entry)
         box.append(group)
         return box
 
@@ -665,11 +720,18 @@ class ModelsPage:
         cfg["transcription_service"] = self._ts_combo.get_active_id() or "gemini"
         cfg["summarization_service"] = self._ss_combo.get_active_id() or "gemini"
         cfg["gemini_api_key"] = self._gemini_key_entry.get_text().strip()
+        cfg["elevenlabs_api_key"] = self._elevenlabs_key_entry.get_text().strip()
         cfg["gemini_transcription_model"] = (
             self._gemini_ts_model_combo.get_active_id() or GEMINI_MODELS[0]
         )
         cfg["gemini_summarization_model"] = (
             self._gemini_ss_model_combo.get_active_id() or GEMINI_MODELS[0]
+        )
+        cfg["gemini_transcription_thinking_level"] = (
+            self._gemini_ts_thinking_combo.get_active_id() or DEFAULT_GEMINI_THINKING_LEVEL
+        )
+        cfg["gemini_summarization_thinking_level"] = (
+            self._gemini_ss_thinking_combo.get_active_id() or DEFAULT_GEMINI_THINKING_LEVEL
         )
         cfg["llm_request_timeout_minutes"] = int(self._timeout_combo.get_active_id() or "3")
         # These combos only exist once the corresponding opt-in engine is

@@ -10,6 +10,8 @@ daemon to its ~40 MB idle footprint.
 
 Protocol (child → daemon, one line each on stdout):
   ``STATUS:<text>``  progress for the job row
+  ``USAGE:<json>``   totals of the job's AI usage (sent before RESULT/ERROR;
+                     optional, older daemons ignore it)
   ``RESULT:<json>``  final ``[audio, transcript, notes]`` paths (auto-title may
                      have moved them); success
   ``ERROR:<text>``   failure
@@ -40,6 +42,15 @@ def _emit(prefix: str, text: str) -> None:
     sys.stdout.flush()
 
 
+def _emit_usage(records: list) -> None:
+    """Send the job's usage totals to the daemon, if any calls were recorded."""
+    from ..processing.usage import summarize_usage
+
+    totals = summarize_usage(records)
+    if totals is not None:
+        _emit("USAGE", json.dumps(totals.to_dict()))
+
+
 def run_processor_child(argv: list[str]) -> int:
     """Entry for ``meeting-recorder --process <audio> <transcript> <notes>``."""
     from ..config import settings
@@ -66,8 +77,12 @@ def run_processor_child(argv: list[str]) -> int:
         pipeline.run()
     except Exception as exc:  # noqa: BLE001 — report any failure to the daemon
         logger.exception("Processor job failed")
+        # Calls that succeeded before the failure were still billed.
+        _emit_usage(pipeline.usage_records)
         _emit("ERROR", str(exc))
         return 1
+
+    _emit_usage(pipeline.usage_records)
 
     a, t, n = pipeline.output_paths
     _emit(
@@ -112,6 +127,7 @@ class ProcessorLauncher:
         on_status: Callable[[str], None],
         on_done: Callable[[list], None],
         on_error: Callable[[str], None],
+        on_usage: Callable[[dict], None] | None = None,
     ) -> ProcessorHandle:
         from gi.repository import Gio, GLib
 
@@ -150,6 +166,13 @@ class ProcessorLauncher:
                     state["paths"] = json.loads(line[len("RESULT:") :])
                 except ValueError:
                     state["error"] = "processor returned malformed result"
+            elif line.startswith("USAGE:"):
+                try:
+                    totals = json.loads(line[len("USAGE:") :])
+                except ValueError:
+                    return
+                if on_usage is not None and isinstance(totals, dict):
+                    on_usage(totals)
             elif line.startswith("ERROR:"):
                 state["error"] = line[len("ERROR:") :]
 

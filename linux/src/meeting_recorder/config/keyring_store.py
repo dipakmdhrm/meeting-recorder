@@ -1,5 +1,5 @@
 """
-Secret Service (keyring) storage for the Gemini API key.
+Secret Service (keyring) storage for API keys (Gemini, ElevenLabs).
 
 When a D-Bus Secret Service is available (GNOME Keyring, KWallet with the
 secrets portal, KeePassXC), the API key lives there instead of in plaintext
@@ -18,16 +18,24 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_ATTRIBUTES = {"application": "meeting-recorder", "purpose": "gemini-api-key"}
+# Defaults identify the Gemini key exactly as earlier versions stored it, so an
+# existing secret keeps resolving. Other keys get their own ``purpose``.
+GEMINI_PURPOSE = "gemini-api-key"
 _LABEL = "Meeting Recorder — Gemini API key"
 
 _UNSET = object()
 
 
 class KeyringStore:
-    """Stores one secret (the Gemini API key) in the session keyring."""
+    """Stores one secret, identified by ``purpose``, in the session keyring."""
 
-    def __init__(self, secretstorage_module: Any = _UNSET) -> None:
+    def __init__(
+        self,
+        secretstorage_module: Any = _UNSET,
+        *,
+        purpose: str = GEMINI_PURPOSE,
+        label: str = _LABEL,
+    ) -> None:
         if secretstorage_module is _UNSET:
             try:
                 import secretstorage
@@ -36,6 +44,12 @@ class KeyringStore:
             except ImportError:
                 secretstorage_module = None
         self._ss = secretstorage_module
+        self._attributes = {"application": "meeting-recorder", "purpose": purpose}
+        self._label = label
+
+    def for_purpose(self, purpose: str, label: str) -> KeyringStore:
+        """Return a store for another secret on the same Secret Service backend."""
+        return KeyringStore(self._ss, purpose=purpose, label=label)
 
     # ------------------------------------------------------------------
 
@@ -67,7 +81,7 @@ class KeyringStore:
         try:
             conn, collection = self._open()
             try:
-                for item in collection.search_items(_ATTRIBUTES):
+                for item in collection.search_items(self._attributes):
                     secret = item.get_secret()
                     return bytes(secret).decode("utf-8")
                 return None
@@ -84,7 +98,9 @@ class KeyringStore:
         try:
             conn, collection = self._open()
             try:
-                collection.create_item(_LABEL, _ATTRIBUTES, value.encode("utf-8"), replace=True)
+                collection.create_item(
+                    self._label, self._attributes, value.encode("utf-8"), replace=True
+                )
                 return True
             finally:
                 conn.close()
@@ -99,7 +115,7 @@ class KeyringStore:
         try:
             conn, collection = self._open()
             try:
-                for item in collection.search_items(_ATTRIBUTES):
+                for item in collection.search_items(self._attributes):
                     item.delete()
                 return True
             finally:

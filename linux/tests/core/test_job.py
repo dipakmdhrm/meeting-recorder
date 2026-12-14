@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from meeting_recorder.core.job import Job, JobStatus, actions_for_status
+from meeting_recorder.core.job import Job, JobStatus, actions_for_status, job_row_subtitle
 
 
 def _job(**overrides) -> Job:
@@ -45,3 +45,21 @@ class TestActionsForStatus:
     def test_every_status_has_at_least_one_action(self):
         for status in JobStatus:
             assert actions_for_status(status)
+
+
+class TestJobRowSubtitle:
+    def test_done_without_cost(self):
+        assert job_row_subtitle(JobStatus.DONE) == "Done"
+
+    def test_done_with_cost(self):
+        assert job_row_subtitle(JobStatus.DONE, cost_text="$0.04 est.") == "Done  ·  $0.04 est."
+
+    def test_error_keeps_message_and_shows_cost_spent(self):
+        text = job_row_subtitle(JobStatus.ERROR, "bad key", "<$0.01 est.")
+        assert text == "Error: bad key  ·  <$0.01 est."
+
+    def test_long_error_is_truncated(self):
+        assert job_row_subtitle(JobStatus.ERROR, "x" * 100) == "Error: " + "x" * 60
+
+    def test_missing_error_message(self):
+        assert job_row_subtitle(JobStatus.ERROR) == "Error: Error"

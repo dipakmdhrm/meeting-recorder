@@ -73,7 +73,7 @@ class FakeLauncher:
     def __init__(self):
         self.launches = []
 
-    def launch(self, audio, transcript, notes, *, on_status, on_done, on_error):
+    def launch(self, audio, transcript, notes, *, on_status, on_done, on_error, on_usage=None):
         handle = FakeProcessorHandle()
         self.launches.append(
             {
@@ -81,6 +81,7 @@ class FakeLauncher:
                 "on_status": on_status,
                 "on_done": on_done,
                 "on_error": on_error,
+                "on_usage": on_usage,
                 "handle": handle,
             }
         )
@@ -245,3 +246,58 @@ def test_start_recording_starts_with_key(engine, monkeypatch):
     engine.set_title("Weekly sync")
     engine.start_recording("speaker")
     assert engine._test["ctrl"]["ctrl"].started_with == ("speaker", "Weekly sync")
+
+
+# ── job cost ──────────────────────────────────────────────────────────────────
+
+_TOTALS = {
+    "cost_usd": 0.0412,
+    "calls": 3,
+    "unknown_cost_calls": 0,
+    "input_tokens": 9000,
+    "output_tokens": 1500,
+    "thinking_tokens": 0,
+    "audio_seconds": 0.0,
+}
+
+
+def _job_with_usage(engine, tmp_path, totals=_TOTALS):
+    a, t, n = _paths(tmp_path)
+    engine.import_existing(a, t, n, "r")
+    engine._test["launcher"].launches[0]["on_usage"](totals)
+    return json.loads(engine.snapshot_json())["jobs"][0]
+
+
+def test_usage_totals_appear_as_job_cost(engine, tmp_path):
+    job = _job_with_usage(engine, tmp_path)
+    assert job["cost_text"] == "$0.04 est."
+
+
+def test_cost_survives_completion_and_error(engine, tmp_path):
+    _job_with_usage(engine, tmp_path)
+    engine._test["launcher"].launches[0]["on_error"]("summary failed")
+    assert json.loads(engine.snapshot_json())["jobs"][0]["cost_text"] == "$0.04 est."
+
+
+def test_unusable_usage_payload_leaves_no_cost(engine, tmp_path):
+    job = _job_with_usage(engine, tmp_path, totals={"calls": "x"})
+    assert job["cost_text"] == ""
+
+
+def test_job_without_usage_has_no_cost(engine, tmp_path):
+    a, t, n = _paths(tmp_path)
+    engine.import_existing(a, t, n, "r")
+    assert json.loads(engine.snapshot_json())["jobs"][0]["cost_text"] == ""
+
+
+def test_retry_clears_previous_cost(engine, tmp_path):
+    job = _job_with_usage(engine, tmp_path)
+    engine._test["launcher"].launches[0]["on_error"]("boom")
+    engine.retry_job(job["job_id"])
+    assert json.loads(engine.snapshot_json())["jobs"][0]["cost_text"] == ""
+
+
+def test_dismiss_drops_cost(engine, tmp_path):
+    job = _job_with_usage(engine, tmp_path)
+    engine.dismiss_job(job["job_id"])
+    assert job["job_id"] not in engine._job_cost_text

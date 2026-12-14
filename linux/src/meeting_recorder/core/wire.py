@@ -31,6 +31,8 @@ class JobView:
     error_msg: str | None = None
     audio_dir: str = ""
     status_text: str = ""
+    # Estimated cost of the job's AI calls (e.g. "$0.04 est."); "" when unknown.
+    cost_text: str = ""
 
 
 @dataclass
@@ -44,11 +46,12 @@ class Snapshot:
     jobs: list[JobView] = field(default_factory=list)
 
 
-def job_to_dict(job: Job, status_text: str | None = None) -> dict:
+def job_to_dict(job: Job, status_text: str | None = None, cost_text: str | None = None) -> dict:
     """Serialize a daemon Job into a wire dict.
 
     ``status_text`` is the transient per-job progress line (e.g. "Transcribing…")
-    the daemon tracks separately from the persisted job; it is not stored on Job.
+    and ``cost_text`` the job's estimated AI cost; the daemon tracks both
+    separately from the persisted job, so neither is stored on Job.
     """
     return {
         "job_id": job.job_id,
@@ -57,6 +60,7 @@ def job_to_dict(job: Job, status_text: str | None = None) -> dict:
         "error_msg": job.error_msg,
         "audio_dir": str(job.audio_path.parent) if job.audio_path else "",
         "status_text": status_text or "",
+        "cost_text": cost_text or "",
     }
 
 
@@ -69,6 +73,8 @@ def job_view_from_dict(data: dict) -> JobView:
         error_msg=data.get("error_msg"),
         audio_dir=data.get("audio_dir", ""),
         status_text=data.get("status_text", ""),
+        # Optional: snapshots from an older daemon have no cost.
+        cost_text=data.get("cost_text") or "",
     )
 
 

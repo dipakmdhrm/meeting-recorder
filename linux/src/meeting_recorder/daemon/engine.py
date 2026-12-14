@@ -72,6 +72,9 @@ class Engine:
         self._elapsed = 0
         self._countdown = 0
         self._job_status_text: dict[int, str] = {}
+        # Estimated AI cost per job ("$0.04 est."), reported by the processor
+        # child; transient like the status text (restored jobs have none).
+        self._job_cost_text: dict[int, str] = {}
         # Each processing job runs in a short-lived child process so the heavy
         # Gemini/Whisper stack never accumulates in the daemon. Tracked by
         # job_id so a cancel can kill the child. Launcher is injectable for tests.
@@ -116,7 +119,8 @@ class Engine:
         state = self._controller.state
         wire_state = "countdown" if state == State.COUNTDOWN else _STATE_NAMES.get(state, "idle")
         job_dicts = [
-            job_to_dict(j, self._job_status_text.get(j.job_id)) for j in self._job_manager.jobs
+            job_to_dict(j, self._job_status_text.get(j.job_id), self._job_cost_text.get(j.job_id))
+            for j in self._job_manager.jobs
         ]
         return snapshot_to_json(wire_state, self._status, self._elapsed, self._countdown, job_dicts)
 
@@ -240,6 +244,7 @@ class Engine:
             return
         self._job_manager.remove(job)
         self._job_status_text.pop(job_id, None)
+        self._job_cost_text.pop(job_id, None)
         self._changed()
 
     def job_folder(self, job_id: int) -> str | None:
@@ -324,6 +329,8 @@ class Engine:
     def _launch_processor(self, job: Job) -> None:
         if job.cancelled:
             return
+        # A retry starts a fresh run; its cost replaces the previous one.
+        self._job_cost_text.pop(job.job_id, None)
         self._set_job_status_text(job.job_id, "Transcribing…")
         handle = self._launcher().launch(
             str(job.audio_path),
@@ -332,6 +339,7 @@ class Engine:
             on_status=lambda msg, jid=job.job_id: self._set_job_status_text(jid, msg),
             on_done=lambda paths, j=job: self._on_processing_done(j, paths),
             on_error=lambda msg, j=job: self._on_processing_error(j, msg),
+            on_usage=lambda totals, jid=job.job_id: self._set_job_cost(jid, totals),
         )
         self._processors[job.job_id] = handle
 
@@ -368,6 +376,15 @@ class Engine:
         if job.cancelled:
             return
         self._job_manager.mark_error(job, msg)
+        self._changed()
+
+    def _set_job_cost(self, job_id: int, totals: dict) -> None:
+        from ..processing.usage import UsageTotals, totals_cost_text
+
+        text = totals_cost_text(UsageTotals.from_dict(totals))
+        if not text:
+            return
+        self._job_cost_text[job_id] = text
         self._changed()
 
     def _set_job_status_text(self, job_id: int, msg: str) -> None:

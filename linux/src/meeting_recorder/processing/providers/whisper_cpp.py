@@ -16,6 +16,8 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
+from ..usage import OnUsage, new_record, report_usage
+
 logger = logging.getLogger(__name__)
 
 
@@ -57,11 +59,13 @@ class WhisperCppProvider:
         binary_path: Path | None = None,
         model_path: Path | None = None,
         runner: Callable[[list[str]], str] | None = None,
+        on_usage: OnUsage | None = None,
     ) -> None:
         self._model_name = model
         self._binary = binary_path
         self._model_path = model_path
         self._runner = runner or _default_runner
+        self._on_usage = on_usage
 
     def transcribe(
         self,
@@ -86,7 +90,11 @@ class WhisperCppProvider:
         ]
         logger.info("Running whisper.cpp: %s", " ".join(cmd))
         raw = self._runner(cmd)
-        return parse_whisper_cpp_output(raw)
+        transcript = parse_whisper_cpp_output(raw)
+        report_usage(
+            self._on_usage, lambda: new_record("transcription", "whisper_cpp", self._model_name)
+        )
+        return transcript
 
     def _resolve_binary(self) -> Path:
         if self._binary is not None:
