@@ -132,6 +132,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "transcription_service": "gemini",
     "summarization_service": "gemini",
     "gemini_api_key": "",
+    "elevenlabs_api_key": "",
     "gemini_transcription_model": DEFAULT_GEMINI_MODEL,
     "gemini_summarization_model": DEFAULT_GEMINI_MODEL,
     "gemini_thinking_level": DEFAULT_GEMINI_THINKING_LEVEL,
