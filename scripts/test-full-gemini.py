@@ -7,7 +7,7 @@ the models are swappable per run. Models default to your config.json when the fl
 omitted. Outputs land in <repo>/tmp/test-<timestamp>/.
 
     scripts/test-full-gemini.py --audio /path/audio.mp3 \\
-        --transcription-model gemini-pro-latest --summarization-model gemini-flash-latest
+        --transcription-model gemini-4-carbon --summarization-model gemini-3.8-flash
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 
 from _gemini_test_common import (
+    call_summary,
+    enable_diagnostics,
     load_gemini_config,
     make_run_dir,
     prompt_source,
@@ -38,6 +40,12 @@ def main() -> None:
         default=None,
         help="Gemini model for summarization (default: config's gemini_summarization_model).",
     )
+    parser.add_argument(
+        "--thinking-level",
+        choices=["minimal", "low", "medium", "high"],
+        default=None,
+        help="Force a thinking level on every Gemini request (default: each model's own).",
+    )
     args = parser.parse_args()
 
     if not args.audio.exists():
@@ -49,6 +57,7 @@ def main() -> None:
             "gemini_summarization_model": args.summarization_model,
         }
     )
+    enable_diagnostics(args.thinking_level)
 
     from meeting_recorder.processing.pipeline import Pipeline
 
@@ -80,11 +89,15 @@ def main() -> None:
             "summarization_model": config["gemini_summarization_model"],
             "transcription_prompt": prompt_source(config, "transcription_prompt"),
             "summarization_prompt": prompt_source(config, "summarization_prompt"),
+            "thinking_level": args.thinking_level or "model default",
             "elapsed_seconds": f"{elapsed:.1f}",
+            **call_summary(),
         },
     )
 
     print(f"\nDone in {elapsed:.1f}s.")
+    for label, line in call_summary().items():
+        print(f"  {label}: {line}")
     print(f"  transcript: {transcript_path}")
     print(f"  notes:      {notes_path}")
     print(f"  run info:   {run_dir / 'run-info.txt'}")

@@ -6,7 +6,7 @@ Reuses the app's ``create_summarization_provider`` so notes match the applet's
 summarization stage — no re-upload/re-transcription. The model defaults to your config.json
 when --model is omitted. Output lands in <repo>/tmp/test-<timestamp>/notes.md.
 
-    scripts/test-summarization-gemini.py --transcript /path/transcript.md --model gemini-flash-latest
+    scripts/test-summarization-gemini.py --transcript /path/transcript.md --model gemini-3.8-flash
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 
 from _gemini_test_common import (
+    call_summary,
+    enable_diagnostics,
     load_gemini_config,
     make_run_dir,
     prompt_source,
@@ -34,6 +36,12 @@ def main() -> None:
         default=None,
         help="Gemini summarization model (default: config's gemini_summarization_model).",
     )
+    parser.add_argument(
+        "--thinking-level",
+        choices=["minimal", "low", "medium", "high"],
+        default=None,
+        help="Force a thinking level on every Gemini request (default: each model's own).",
+    )
     args = parser.parse_args()
 
     if not args.transcript.exists():
@@ -44,6 +52,7 @@ def main() -> None:
         parser.error(f"transcript file is empty: {args.transcript}")
 
     config = load_gemini_config({"gemini_summarization_model": args.model})
+    enable_diagnostics(args.thinking_level)
 
     from meeting_recorder.processing.summarization import create_summarization_provider
 
@@ -66,11 +75,15 @@ def main() -> None:
             "transcript": args.transcript.resolve(),
             "summarization_model": config["gemini_summarization_model"],
             "summarization_prompt": prompt_source(config, "summarization_prompt"),
+            "thinking_level": args.thinking_level or "model default",
             "elapsed_seconds": f"{elapsed:.1f}",
+            **call_summary(),
         },
     )
 
     print(f"\nDone in {elapsed:.1f}s.")
+    for label, line in call_summary().items():
+        print(f"  {label}: {line}")
     print(f"  notes:    {notes_path}")
     print(f"  run info: {run_dir / 'run-info.txt'}")
 
