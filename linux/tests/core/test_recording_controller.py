@@ -6,6 +6,7 @@ main-thread scheduler are all injected fakes, so start/pause/stop/countdown/
 cancel flows run synchronously and deterministically.
 """
 
+import threading
 import time
 from pathlib import Path
 
@@ -19,11 +20,16 @@ from meeting_recorder.core.task_runner import TaskRunner
 
 
 class FakeRecorder:
-    def __init__(self, fail_start=False):
+    def __init__(self, fail_start=False, block_stop=False, fail_stop=False):
         self.fail_start = fail_start
+        self.fail_stop = fail_stop
         self.started = False
         self.paused = False
         self.stopped = False
+        # When block_stop is set, stop() waits for release (ffmpeg still writing).
+        self.release = threading.Event()
+        if not block_stop:
+            self.release.set()
 
     def start(self):
         if self.fail_start:
@@ -37,7 +43,10 @@ class FakeRecorder:
         self.paused = False
 
     def stop(self):
+        self.release.wait(timeout=2)
         self.stopped = True
+        if self.fail_stop:
+            raise RuntimeError("ffmpeg concat failed")
 
 
 class ManualTicker:
@@ -88,6 +97,12 @@ class Harness:
 
     def start(self, mode="headphones", title=None):
         self.controller.start(self.cfg(), mode, title)
+
+    def wait_commits(self, n=1, timeout=2.0):
+        deadline = time.monotonic() + timeout
+        while len(self.commits) < n and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(self.commits) == n
 
     def wait_recorder_stopped(self, timeout=2.0):
         deadline = time.monotonic() + timeout
@@ -152,22 +167,51 @@ class TestPauseResume:
 
 
 class TestStopWithoutCountdown:
-    def test_commits_immediately_and_stops_recorder(self, tmp_path):
+    def test_commits_once_recorder_stopped(self, tmp_path):
         h = Harness(tmp_path=tmp_path)
         h.start(title="standup")
         h.controller.stop(countdown_enabled=False)
 
         assert h.controller.state is State.IDLE
-        assert len(h.commits) == 1
+        h.wait_commits()
+        assert h.recorder.stopped
         assert h.commits[0].label.endswith("standup")
-        h.wait_recorder_stopped()
 
-    def test_wait_until_stopped_returns_after_stop(self, tmp_path):
+    def test_no_commit_while_recorder_still_writing(self, tmp_path):
         h = Harness(tmp_path=tmp_path)
+        h.recorder = FakeRecorder(block_stop=True)
         h.start()
         h.controller.stop(countdown_enabled=False)
-        h.controller.wait_until_stopped(timeout=2)
-        assert h.recorder.stopped
+
+        time.sleep(0.05)
+        assert h.commits == []
+        assert h.states[-1] == (State.IDLE, "Saving recording…")
+
+        h.recorder.release.set()
+        h.wait_commits()
+        assert h.states[-1] == (State.IDLE, "Ready to record")
+
+    def test_failed_stop_still_commits(self, tmp_path):
+        h = Harness(tmp_path=tmp_path)
+        h.recorder = FakeRecorder(fail_stop=True)
+        h.start()
+        h.controller.stop(countdown_enabled=False)
+        h.wait_commits()
+
+    def test_finishing_stop_survives_next_recording_aborting(self, tmp_path):
+        h = Harness(tmp_path=tmp_path)
+        first = FakeRecorder(block_stop=True)
+        h.recorder = first
+        h.start(title="first")
+        h.controller.stop(countdown_enabled=False)
+
+        h.recorder = FakeRecorder()
+        h.start(title="second")
+        h.controller.abort_to_idle()  # second recording's ffmpeg died
+
+        first.release.set()
+        h.wait_commits()
+        assert h.commits[0].label.endswith("first")
 
 
 class TestCountdown:
@@ -184,8 +228,21 @@ class TestCountdown:
         assert h.countdowns == [4, 3, 2, 1]
 
         h.ticker.pump()
-        assert len(h.commits) == 1
+        h.wait_commits()
         assert h.controller.state is State.IDLE
+
+    def test_countdown_end_waits_for_recorder(self, tmp_path):
+        h = Harness(tmp_path=tmp_path)
+        h.recorder = FakeRecorder(block_stop=True)
+        h.start()
+        h.controller.stop(countdown_enabled=True)
+        for _ in range(5):
+            h.ticker.pump()
+        assert h.controller.state is State.IDLE
+        assert h.commits == []
+
+        h.recorder.release.set()
+        h.wait_commits()
 
     def test_cancel_countdown_discards_pending(self, tmp_path):
         h = Harness(tmp_path=tmp_path)
@@ -198,6 +255,8 @@ class TestCountdown:
         # a straggler tick fires but must not commit
         if h.ticker.callback:
             h.ticker.pump()
+        h.wait_recorder_stopped()
+        time.sleep(0.05)
         assert h.commits == []
 
 

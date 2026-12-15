@@ -475,7 +475,7 @@ class TrayIcon:
     def _dispatch_action(self, action: str, job_index=None) -> None:
         if action == "cancel_job":
             if job_index is not None and 0 <= job_index < len(self._jobs):
-                # cancel_fn already marshals onto the main thread via idle_call.
+                # Menu clicks arrive on the daemon's main loop, so cancel runs there.
                 self._jobs[job_index][1]()
             return
         # All other actions (record/pause/stop/show/use_existing/quit/…) go to

@@ -146,11 +146,11 @@ class TestStartupRecovery:
         restored = _mgr(tmp_path).load_persisted()
         assert [j.label for j in restored] == ["good"]
 
-    def test_restored_jobs_get_fresh_tokens(self, tmp_path):
+    def test_restored_jobs_are_not_cancelled(self, tmp_path):
         first = _mgr(tmp_path)
         _create(first)
         restored = _mgr(tmp_path).load_persisted()
-        assert restored[0].token.cancelled is False
+        assert restored[0].cancelled is False
 
 
 class TestMalformedStateFiles:

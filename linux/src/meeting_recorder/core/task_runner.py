@@ -48,24 +48,6 @@ def _glib_scheduler(callback: Callable[[], None]) -> None:
     GLib.idle_add(_once)
 
 
-class CancelToken:
-    """Cooperative cancellation flag shared between the UI and a worker.
-
-    Workers must check :attr:`cancelled` between stages; cancellation is a
-    request, not preemption.
-    """
-
-    def __init__(self) -> None:
-        self._event = threading.Event()
-
-    def cancel(self) -> None:
-        self._event.set()
-
-    @property
-    def cancelled(self) -> bool:
-        return self._event.is_set()
-
-
 class TaskRunner:
     """Runs background work on tracked daemon threads with main-thread callbacks."""
 

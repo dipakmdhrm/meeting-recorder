@@ -25,6 +25,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, Gtk
 
 from ..config.defaults import APP_ID
+from ..core.task_runner import TaskRunner
 from ..utils.logging_setup import setup_logging
 
 logger = logging.getLogger(__name__)
@@ -38,11 +39,19 @@ class WindowApp(Adw.Application):
         )
         self.window = None
         self._proxy = None
+        # All of this window's background work (disk I/O, status probes).
+        self._runner = TaskRunner()
 
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
         setup_logging(role="window")
         self._setup_app_icon()
+
+    def do_shutdown(self) -> None:
+        abandoned = self._runner.shutdown(grace_seconds=10)
+        if abandoned:
+            logger.warning("Window exited with unfinished tasks: %s", ", ".join(abandoned))
+        Adw.Application.do_shutdown(self)
 
     def do_activate(self) -> None:
         if self.window is None:
@@ -61,7 +70,7 @@ class WindowApp(Adw.Application):
             on_present=self._on_present,
             on_daemon_gone=self._on_daemon_gone,
         )
-        self.window = MainWindow(engine=self._proxy, application=self)
+        self.window = MainWindow(engine=self._proxy, runner=self._runner, application=self)
 
     # --- proxy signal fan-in (already on the main loop thread) ---
     def _on_snapshot(self, payload: str) -> None:
