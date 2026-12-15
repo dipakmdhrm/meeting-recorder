@@ -76,8 +76,24 @@ def test_blocked_content_raises_actionable_error():
     # Human-readable reason, not the raw enum dump.
     assert "prohibited content" in message
     assert "safety filters" in message
-    assert "local engine" in message
+    assert "audio" in message
+    assert "ElevenLabs, AssemblyAI, Soniox or a local Whisper engine" in message
     assert "BlockedReason" not in message
+
+
+def test_blocked_summarization_points_at_ollama():
+    """A refused summary names the transcript and the summarization alternative."""
+    prompt_feedback = SimpleNamespace(block_reason=SimpleNamespace(name="PROHIBITED_CONTENT"))
+    response = _response("", out_tokens=0, prompt_feedback=prompt_feedback)
+
+    with pytest.raises(RuntimeError) as excinfo:
+        _require_text(response, "summarization")
+
+    message = str(excinfo.value)
+    assert "the meeting transcript" in message
+    assert "Ollama" in message
+    assert "audio" not in message
+    assert "Whisper" not in message
 
 
 def test_blocking_finish_reason_without_prompt_feedback_is_detected():

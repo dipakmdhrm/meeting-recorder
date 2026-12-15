@@ -69,6 +69,28 @@ def _blocked_reason(response: Any) -> str | None:
     return name.replace("_", " ").lower()
 
 
+def _blocked_message(context: str, reason: str) -> str:
+    """The user-facing error for a refused ``context`` call. Pure.
+
+    Transcription sends Gemini the audio; summarization (also used for titles
+    and the speaker-name pass) sends it the transcript, and only Ollama can
+    replace Gemini there.
+    """
+    if context == "transcription":
+        subject = "the recording's audio"
+        alternative = (
+            "switch transcription to ElevenLabs, AssemblyAI, Soniox or a local Whisper engine"
+        )
+    else:
+        subject = "the meeting transcript"
+        alternative = "switch summarization to a local Ollama model"
+    return (
+        f"Gemini blocked the {context} because its safety filters flagged {subject} as "
+        f"{reason}. This can be a false positive on an ordinary meeting. You can retry, "
+        f"or {alternative} in Settings -> Models."
+    )
+
+
 def _require_text(response: Any, context: str) -> str:
     """Extract text from a GenerateContentResponse, raising clearly if empty or truncated."""
     # Log token usage and finish_reason for diagnostics
@@ -109,12 +131,7 @@ def _require_text(response: Any, context: str) -> str:
     if not text:
         reason = _blocked_reason(response)
         if reason:
-            raise RuntimeError(
-                f"Gemini blocked the {context} because its safety filters flagged the "
-                f"audio content as {reason}. This can be a false positive on ordinary "
-                "meeting audio. You can retry, or switch to a local engine "
-                "(Settings → Models), which applies no content filters."
-            )
+            raise RuntimeError(_blocked_message(context, reason))
         feedback = getattr(response, "prompt_feedback", None)
         raise RuntimeError(f"Gemini returned no text for {context}. prompt_feedback={feedback}")
     return str(text).strip()
