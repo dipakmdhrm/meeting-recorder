@@ -2,7 +2,7 @@
 Headless tests for the daemon Engine.
 
 The RecordingController is replaced with a fake (so no recorder/GLib), the
-TaskRunner with a recording stub (so pipeline submission is observed, not run),
+TaskRunner with a recording stub, the processor launcher with a fake,
 and JobManager with a temp-dir instance. This covers the snapshot/job logic
 lifted out of MainWindow — state naming, job-status-text tracking, the job-row
 actions, and the API-key / duplicate guards.
@@ -124,6 +124,19 @@ def _paths(tmp, name="10-00"):
     d = tmp / name
     d.mkdir(parents=True, exist_ok=True)
     return str(d / "recording.mp3"), str(d / "transcript.md"), str(d / "notes.md")
+
+
+def test_committed_recording_launches_processing(engine, tmp_path):
+    from meeting_recorder.core.recording_controller import PendingRecording
+
+    a, t, n = _paths(tmp_path)
+    pending = PendingRecording(Path(a), Path(t), Path(n), "10-00 standup")
+    engine._test["ctrl"]["ctrl"].cb["on_commit"](pending)
+
+    launches = engine._test["launcher"].launches
+    assert [launch["audio"] for launch in launches] == [a]
+    jobs = json.loads(engine.snapshot_json())["jobs"]
+    assert [j["label"] for j in jobs] == ["10-00 standup"]
 
 
 def test_state_name_defaults_idle(engine):

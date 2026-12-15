@@ -3,16 +3,16 @@ The GTK-free recording engine that lives in the daemon.
 
 This is the recording/job/pipeline logic lifted out of ``ui/main_window.py`` so
 it can run without a display. It owns the ``RecordingController`` and
-``JobManager`` and runs the AI pipeline through the app-wide ``TaskRunner``,
-exactly as the window used to — but instead of touching GTK widgets it keeps a
-plain snapshot (state, status, timer, jobs) and fires ``on_change`` whenever it
-mutates. The daemon wires that callback to the tray and to the D-Bus service, so
-the tray and the (separate) window process both render the same state.
+``JobManager`` and runs each AI job in a short-lived processing child. Instead
+of touching GTK widgets it keeps a plain snapshot (state, status, timer, jobs)
+and fires ``on_change`` whenever it mutates. The daemon wires that callback to
+the tray and to the D-Bus service, so the tray and the (separate) window
+process both render the same state.
 
 Threading contract is unchanged from the window: public methods are main-thread
 only; ``on_tick``/``on_recorder_error`` arrive on recorder worker threads and are
-marshalled back with ``idle_call``; pipeline workers only read jobs, all job
-mutation happens in main-thread callbacks.
+marshalled back with ``idle_call``; processing-child callbacks arrive on the
+GLib main loop, so all job mutation happens on the main thread.
 """
 
 from __future__ import annotations
@@ -63,7 +63,6 @@ class Engine:
         controller_factory: Callable[..., object] | None = None,
         processor_launcher: object | None = None,
     ) -> None:
-        self._runner = runner
         self._on_change = on_change
         self._on_error_cb = on_error
         self._on_output = on_output
@@ -189,7 +188,7 @@ class Engine:
             label=label,
         )
         self._changed()
-        self._submit_pipeline_job(job)
+        self._launch_processor(job)
 
     def summarize_meeting(
         self, audio_path: str, transcript_path: str, notes_path: str, label: str
@@ -208,7 +207,7 @@ class Engine:
             label=label,
         )
         self._changed()
-        self._submit_pipeline_job(job)
+        self._launch_processor(job)
         return None
 
     # ------------------------------------------------------------------
@@ -234,7 +233,7 @@ class Engine:
         job.cancelled = False
         self._job_manager.mark_processing(job)
         self._changed()
-        self._submit_pipeline_job(job)
+        self._launch_processor(job)
 
     def dismiss_job(self, job_id: int) -> None:
         job = self._find_job(job_id)
@@ -270,7 +269,7 @@ class Engine:
             label=pending.label,
         )
         self._changed()
-        self._submit_recorded_job(job)
+        self._launch_processor(job)
 
     def _on_recording_saved(self, pending: PendingRecording) -> None:
         paths = []
@@ -304,25 +303,6 @@ class Engine:
     # ------------------------------------------------------------------
     # Pipeline — runs in a short-lived child process (memory isolation)
     # ------------------------------------------------------------------
-
-    def _submit_pipeline_job(self, job: Job) -> None:
-        """Launch processing for a job whose audio is already on disk."""
-        self._launch_processor(job)
-
-    def _submit_recorded_job(self, job: Job) -> None:
-        """Wait for the recorder to finish writing, then launch processing.
-
-        The wait blocks (ffmpeg concat of segments), so it runs on the
-        TaskRunner; the processor is then spawned back on the main thread.
-        """
-
-        def _wait_then_launch(j: Job):
-            self._controller.wait_until_stopped()
-            if j.cancelled:
-                return
-            idle_call(self._launch_processor, j)
-
-        self._runner.submit(_wait_then_launch, job, description=f"await stop: {job.label}")
 
     def _launch_processor(self, job: Job) -> None:
         if job.cancelled:

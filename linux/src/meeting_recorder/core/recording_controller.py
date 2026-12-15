@@ -10,14 +10,17 @@ without a display.
 
 Threading contract: all public methods are main-thread only. `on_timer` and
 `on_recorder_error` are forwarded straight from the Recorder's worker threads
-— the window wraps them with idle_call. Everything else fires on the main
+— the engine wraps them with idle_call. Everything else fires on the main
 thread (TaskRunner routes worker results back).
+
+A stop commits the recording (``on_commit``) only once the recorder has
+finished writing the audio *and* the processing countdown, if enabled, has run
+out, so the processing that follows always sees the complete file.
 """
 
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,7 +34,6 @@ from .task_runner import TaskRunner
 logger = logging.getLogger(__name__)
 
 COUNTDOWN_SECONDS = 5
-STOP_WAIT_TIMEOUT = 35.0
 
 
 @dataclass
@@ -42,6 +44,16 @@ class PendingRecording:
     transcript_path: Path
     notes_path: Path
     label: str
+
+
+@dataclass
+class _Stopping:
+    """One stop in progress; it commits once both conditions hold."""
+
+    pending: PendingRecording | None
+    countdown_done: bool
+    recorder_stopped: bool = False
+    cancelled: bool = False
 
 
 def make_job_label(audio_path: Path, title: str | None) -> str:
@@ -105,7 +117,8 @@ class RecordingController:
         self._pending: PendingRecording | None = None
         self._countdown_gen = 0
         self._countdown_remaining = 0
-        self._recorder_done = threading.Event()
+        # The stop whose countdown is running, so cancel_countdown/abort can drop it.
+        self._stopping: _Stopping | None = None
 
     # ------------------------------------------------------------------
 
@@ -165,29 +178,44 @@ class RecordingController:
         self._set_state(State.RECORDING, "Recording…")
 
     def stop(self, countdown_enabled: bool) -> None:
-        """Stop recording; commit the pending job now or after a countdown."""
+        """Stop recording; commit once the audio is written and any countdown ends."""
         if self._state not in (State.RECORDING, State.PAUSED) or not self._recorder:
+            return
+
+        recorder, self._recorder = self._recorder, None
+        stopping = _Stopping(pending=self._pending, countdown_done=not countdown_enabled)
+        self._pending = None
+
+        def _stopped(_result: Any) -> None:
+            stopping.recorder_stopped = True
+            self._maybe_commit(stopping)
+
+        def _stop_failed(exc: BaseException) -> None:
+            # Process whatever audio made it to disk; the pipeline reports a
+            # missing or broken file as a job error.
+            logger.error("Error stopping recorder: %s", exc)
+            _stopped(None)
+
+        self._runner.submit(
+            recorder.stop, on_done=_stopped, on_error=_stop_failed, description="stop recorder"
+        )
+
+        if not countdown_enabled:
+            self._set_state(State.IDLE, "Saving recording…")
             return
 
         self._countdown_gen += 1
         gen = self._countdown_gen
-        recorder, self._recorder = self._recorder, None
-
-        self._recorder_done.clear()
-        self._runner.submit(self._stop_recorder_worker, recorder, description="stop recorder")
-
-        if countdown_enabled:
-            self._countdown_remaining = COUNTDOWN_SECONDS
-            self._set_state(State.COUNTDOWN, f"Starting transcription in {COUNTDOWN_SECONDS}s…")
-            self._schedule_tick(1000, lambda: self._countdown_tick(gen))
-        else:
-            self._commit()
+        self._stopping = stopping
+        self._countdown_remaining = COUNTDOWN_SECONDS
+        self._set_state(State.COUNTDOWN, f"Starting transcription in {COUNTDOWN_SECONDS}s…")
+        self._schedule_tick(1000, lambda: self._countdown_tick(gen, stopping))
 
     def cancel_countdown(self) -> None:
         if self._state != State.COUNTDOWN:
             return
         self._countdown_gen += 1
-        self._pending = None
+        self._drop_counting_down_stop()
         self._set_state(State.IDLE, "Transcription cancelled.")
         logger.info("Transcription cancelled during countdown.")
 
@@ -249,37 +277,38 @@ class RecordingController:
         self._recorder = None
         self._pending = None
         self._countdown_gen += 1
+        self._drop_counting_down_stop()
         self._set_state(State.IDLE, "")
-
-    def wait_until_stopped(self, timeout: float = STOP_WAIT_TIMEOUT) -> None:
-        """Block (worker threads only) until recorder.stop() has finished."""
-        self._recorder_done.wait(timeout=timeout)
 
     # ------------------------------------------------------------------
 
-    def _stop_recorder_worker(self, recorder: Any) -> None:
-        try:
-            recorder.stop()
-        except Exception as exc:
-            logger.error("Error stopping recorder: %s", exc)
-        finally:
-            self._recorder_done.set()
-
-    def _countdown_tick(self, gen: int) -> bool:
+    def _countdown_tick(self, gen: int, stopping: _Stopping) -> bool:
         if gen != self._countdown_gen:
             return False  # cancelled or superseded
         self._countdown_remaining -= 1
         if self._countdown_remaining > 0:
             self._on_countdown(self._countdown_remaining)
             return True
-        self._commit()
+        stopping.countdown_done = True
+        self._stopping = None
+        self._set_state(State.IDLE, "Saving recording…")
+        self._maybe_commit(stopping)
         return False
 
-    def _commit(self) -> None:
-        pending, self._pending = self._pending, None
-        self._set_state(State.IDLE, "")
-        if pending is not None:
-            self._on_commit(pending)
+    def _drop_counting_down_stop(self) -> None:
+        if self._stopping is None:
+            return
+        self._stopping.cancelled = True
+        self._stopping = None
+
+    def _maybe_commit(self, stopping: _Stopping) -> None:
+        if stopping.cancelled or not (stopping.recorder_stopped and stopping.countdown_done):
+            return
+        if stopping.pending is None:
+            return
+        if self._state == State.IDLE:
+            self._on_state(State.IDLE, "Ready to record")
+        self._on_commit(stopping.pending)
 
     def _set_state(self, new_state: State, status: str) -> None:
         if not can_transition(self._state, new_state):
