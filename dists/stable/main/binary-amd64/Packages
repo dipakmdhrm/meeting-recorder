@@ -1,5 +1,5 @@
 Package: meeting-recorder
-Version: 1.1.41
+Version: 1.1.42
 Architecture: all
 Depends: python3 (>= 3.10), python3-venv, python3-gi, python3-gi-cairo, gir1.2-gtk-4.0, gir1.2-adw-1, libnotify4, libnotify-bin, ffmpeg, pulseaudio-utils, curl, gpg
 Recommends: pipewire-pulse
@@ -7,11 +7,11 @@ Suggests: libcublas12, libcudart12
 Maintainer: Meeting Recorder <noreply@github.com>
 Priority: optional
 Section: utils
-Filename: pool/main/m/meeting-recorder/meeting-recorder_1.1.41_all.deb
-Size: 129074
-SHA256: 44f2318ff43fc2e651f0ea4f8c1926369f017d4dd1a4dea66b642b45ef6d7294
-SHA1: bde2b09e5d39c51cf8bb6a1a1d8e17b3bc12a067
-MD5sum: c46ef461ed419dc35cf02f22a79d6a8d
+Filename: pool/main/m/meeting-recorder/meeting-recorder_1.1.42_all.deb
+Size: 128368
+SHA256: 1909ebbf2a8ff6d45e6cce038031ca6f064043d4fa4c3afb6551300de784273c
+SHA1: c37c67b736f3d097caa890090c5dbc6d77cb17ab
+MD5sum: 353dfdaab0dfbbe4f83e86cf09ff8eba
 Description: Meeting recorder with AI transcription and summarization
  Records meetings, transcribes audio using Google Gemini or local Whisper,
  and generates structured notes with Gemini or local Ollama.
