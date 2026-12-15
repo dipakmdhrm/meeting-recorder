@@ -108,3 +108,86 @@ class TestPipelineUsage:
 
         assert [r.stage for r in read_usage(meeting_dir)] == ["transcription"]
         assert [r.stage for r in pipeline.usage_records] == ["transcription"]
+
+
+# ── speaker-name pass ─────────────────────────────────────────────────────────
+
+
+class _NumberingTranscriber(_FakeTranscriber):
+    needs_speaker_names = True
+
+    def transcribe(self, audio_path, on_status=None):
+        self._on_usage(new_record("transcription", "soniox", "stt-async-v6", audio_seconds=60.0))
+        return "[00:00:01] **Person 1:** Hi, I'm Dana.\n[00:00:04] **Person 2:** Hello."
+
+
+class _RecordingSummarizer:
+    """Answers the naming prompt with a mapping and notes what it was asked."""
+
+    def __init__(self, config, on_usage, state):
+        self._config = config
+        self._on_usage = on_usage
+        self._state = state
+
+    def summarize(self, transcript, on_status=None):
+        self._state["seen"].append((self._config.get("summarization_prompt"), transcript))
+        self._on_usage(new_record("summarization", "gemini", "gemini-3.8-flash", input_tokens=5))
+        prompt = self._config.get("summarization_prompt") or ""
+        if "labels its speakers" in prompt:
+            if self._state["naming_fails"]:
+                raise RuntimeError("naming failed")
+            return '{"Person 1": "Dana", "Person 2": null}'
+        return "Notes"
+
+
+@pytest.fixture
+def naming_providers(monkeypatch):
+    state = {"seen": [], "naming_fails": False, "numbering": True}
+    monkeypatch.setattr(
+        transcription,
+        "create_transcription_provider",
+        lambda config, on_usage=None: (
+            _NumberingTranscriber(on_usage) if state["numbering"] else _FakeTranscriber(on_usage)
+        ),
+    )
+    monkeypatch.setattr(
+        summarization,
+        "create_summarization_provider",
+        lambda config, on_usage=None: _RecordingSummarizer(config, on_usage, state),
+    )
+    return state
+
+
+class TestSpeakerNamePass:
+    def test_names_are_applied_before_notes_and_recorded(self, tmp_path, naming_providers):
+        meeting_dir = tmp_path / "2026-12-15_09-00"
+        _meeting_pipeline(meeting_dir, auto_title=False).run()
+
+        transcript = (meeting_dir / "transcript.md").read_text()
+        assert transcript.splitlines() == [
+            "[00:00:01] **Dana:** Hi, I'm Dana.",
+            "[00:00:04] **Person 2:** Hello.",
+        ]
+        # The notes were written from the named transcript.
+        assert naming_providers["seen"][-1][1] == transcript
+        assert [r.stage for r in read_usage(meeting_dir)] == [
+            "transcription",
+            "speaker_names",
+            "summarization",
+        ]
+
+    def test_failed_naming_keeps_person_labels(self, tmp_path, naming_providers):
+        naming_providers["naming_fails"] = True
+        meeting_dir = tmp_path / "2026-12-15_09-00"
+        _meeting_pipeline(meeting_dir, auto_title=False).run()
+
+        assert "**Person 1:** Hi, I'm Dana." in (meeting_dir / "transcript.md").read_text()
+
+    def test_skipped_for_services_that_name_speakers(self, tmp_path, naming_providers):
+        naming_providers["numbering"] = False
+        meeting_dir = tmp_path / "2026-12-15_09-00"
+        _meeting_pipeline(meeting_dir, auto_title=False).run()
+
+        prompts = [prompt for prompt, _ in naming_providers["seen"]]
+        assert not any("labels its speakers" in (p or "") for p in prompts)
+        assert "speaker_names" not in [r.stage for r in read_usage(meeting_dir)]

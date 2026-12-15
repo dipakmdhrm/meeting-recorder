@@ -14,7 +14,7 @@ CONFIG_DIR = "~/.config/meeting-recorder"
 CONFIG_FILE = "~/.config/meeting-recorder/config.json"
 DEFAULT_OUTPUT_FOLDER = "~/meetings"
 
-TRANSCRIPTION_SERVICES = ["gemini", "elevenlabs", "whisper", "whisper_cpp"]
+TRANSCRIPTION_SERVICES = ["gemini", "elevenlabs", "assemblyai", "soniox", "whisper", "whisper_cpp"]
 SUMMARIZATION_SERVICES = ["gemini", "ollama"]
 
 # Allowed LLM request timeout values (minutes). Gemini 4 Carbon's docs recommend
@@ -24,6 +24,11 @@ LLM_TIMEOUT_OPTIONS = [1, 2, 3, 5, 8, 10, 15]
 # The default works on a free-tier API key; Gemini 4 Carbon/Neon and 3.1 Pro
 # preview are paid-tier only.
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+
+# AssemblyAI batch models: STT-3.7 is the most accurate (32 languages);
+# Universal-2 covers 99 languages at a lower price.
+ASSEMBLYAI_MODELS = ["assemblyai-stt-3-7", "universal-2"]
+DEFAULT_ASSEMBLYAI_MODEL = ASSEMBLYAI_MODELS[0]
 
 GEMINI_MODELS = [
     DEFAULT_GEMINI_MODEL,
@@ -134,6 +139,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "summarization_service": "gemini",
     "gemini_api_key": "",
     "elevenlabs_api_key": "",
+    "assemblyai_api_key": "",
+    "assemblyai_model": DEFAULT_ASSEMBLYAI_MODEL,
+    "soniox_api_key": "",
     "gemini_transcription_model": DEFAULT_GEMINI_MODEL,
     "gemini_summarization_model": DEFAULT_GEMINI_MODEL,
     "gemini_transcription_thinking_level": DEFAULT_GEMINI_THINKING_LEVEL,

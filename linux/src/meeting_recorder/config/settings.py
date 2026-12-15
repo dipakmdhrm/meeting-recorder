@@ -14,8 +14,10 @@ from pathlib import Path
 from typing import Any
 
 from .defaults import (
+    ASSEMBLYAI_MODELS,
     CONFIG_DIR,
     CONFIG_FILE,
+    DEFAULT_ASSEMBLYAI_MODEL,
     DEFAULT_CONFIG,
     DEFAULT_GEMINI_MODEL,
     GEMINI_MODEL_MIGRATIONS,
@@ -35,8 +37,22 @@ KEYRING_SENTINEL = "@keyring"
 _SECRET_FIELDS: dict[str, tuple[str, str] | None] = {
     "gemini_api_key": None,
     "elevenlabs_api_key": ("elevenlabs-api-key", "Meeting Recorder - ElevenLabs API key"),
+    "assemblyai_api_key": ("assemblyai-api-key", "Meeting Recorder - AssemblyAI API key"),
+    "soniox_api_key": ("soniox-api-key", "Meeting Recorder - Soniox API key"),
 }
-_SECRET_NAMES = {"gemini_api_key": "Gemini", "elevenlabs_api_key": "ElevenLabs"}
+_SECRET_NAMES = {
+    "gemini_api_key": "Gemini",
+    "elevenlabs_api_key": "ElevenLabs",
+    "assemblyai_api_key": "AssemblyAI",
+    "soniox_api_key": "Soniox",
+}
+
+# Transcription services that need their own API key, mapped to its config field.
+_TRANSCRIPTION_KEY_FIELDS = {
+    "elevenlabs": "elevenlabs_api_key",
+    "assemblyai": "assemblyai_api_key",
+    "soniox": "soniox_api_key",
+}
 
 _keyring_store: KeyringStore | None = None
 
@@ -112,6 +128,8 @@ def load(keyring: KeyringStore | None = None) -> dict[str, Any]:
     # the migrated id reaches disk on the next save, so loading never writes.
     for key in ("gemini_transcription_model", "gemini_summarization_model"):
         config[key] = migrate_gemini_model(config.get(key))
+    if config.get("assemblyai_model") not in ASSEMBLYAI_MODELS:
+        config["assemblyai_model"] = DEFAULT_ASSEMBLYAI_MODEL
 
     for field in _SECRET_FIELDS:
         if config.get(field) != KEYRING_SENTINEL:
@@ -235,10 +253,25 @@ def api_key_error(config: dict[str, Any]) -> str | None:
     )
     if uses_gemini and not config.get("gemini_api_key"):
         return "Gemini API key is not configured. Please open Settings."
-    uses_elevenlabs = config.get("transcription_service") == "elevenlabs"
-    if uses_elevenlabs and not config.get("elevenlabs_api_key"):
-        return "ElevenLabs API key is not configured. Please open Settings."
+    key_field = _TRANSCRIPTION_KEY_FIELDS.get(config.get("transcription_service", ""))
+    if key_field and not config.get(key_field):
+        return f"{_SECRET_NAMES[key_field]} API key is not configured. Please open Settings."
     return None
+
+
+def missing_transcription_key_warning(config: dict[str, Any]) -> str | None:
+    """Warning for a selected AssemblyAI or Soniox service with no key. Pure.
+
+    Neither provider documents a key format, so unlike Gemini and ElevenLabs
+    only a missing key is reported.
+    """
+    service = config.get("transcription_service")
+    if service not in ("assemblyai", "soniox"):
+        return None
+    key_field = _TRANSCRIPTION_KEY_FIELDS[service]
+    if (config.get(key_field) or "").strip():
+        return None
+    return f"{_SECRET_NAMES[key_field]} is selected for transcription but no API key is set."
 
 
 def gemini_key_warning(config: dict[str, Any]) -> str | None:

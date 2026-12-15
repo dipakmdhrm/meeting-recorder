@@ -180,7 +180,11 @@ class SettingsDialog(Adw.Window):
         saved = self._store.load()
         warnings = [
             w
-            for w in (settings.gemini_key_warning(saved), settings.elevenlabs_key_warning(saved))
+            for w in (
+                settings.gemini_key_warning(saved),
+                settings.elevenlabs_key_warning(saved),
+                settings.missing_transcription_key_warning(saved),
+            )
             if w
         ]
         if warnings:

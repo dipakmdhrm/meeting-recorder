@@ -295,3 +295,19 @@ class TestMultipleSecrets:
         on_disk = json.loads((config_in_tmp / "config.json").read_text())
         assert on_disk["elevenlabs_api_key"] == "sk_real"
         assert settings.load(keyring=store)["elevenlabs_api_key"] == "sk_real"
+
+
+def test_assemblyai_and_soniox_keys_are_separate_entries(config_in_tmp):
+    collection = FakeCollection()
+    store = KeyringStore(secretstorage_module=FakeSecretStorage(collection=collection))
+    settings.save({"assemblyai_api_key": "aai", "soniox_api_key": "sx"}, keyring=store)
+
+    on_disk = json.loads((config_in_tmp / "config.json").read_text())
+    assert on_disk["assemblyai_api_key"] == settings.KEYRING_SENTINEL
+    assert on_disk["soniox_api_key"] == settings.KEYRING_SENTINEL
+    assert {i.attrs["purpose"] for i in collection.items} == {
+        "assemblyai-api-key",
+        "soniox-api-key",
+    }
+    cfg = settings.load(keyring=store)
+    assert (cfg["assemblyai_api_key"], cfg["soniox_api_key"]) == ("aai", "sx")

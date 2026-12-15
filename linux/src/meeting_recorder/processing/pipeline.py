@@ -107,6 +107,10 @@ class Pipeline:
         # Free transcription model from memory before loading summarization model.
         self._maybe_unload(ts_provider, "transcription")
 
+        # Services that only number speakers get names from a summarization-model pass.
+        if getattr(ts_provider, "needs_speaker_names", False):
+            transcript = self._name_speakers(transcript)
+
         # Summarization
         ss_provider = create_summarization_provider(self._config, on_usage=self._record_usage)
         notes = ss_provider.summarize(transcript, on_status=self._on_status)
@@ -123,6 +127,35 @@ class Pipeline:
     def output_paths(self) -> tuple[Path | None, Path | None, Path | None]:
         """Return (audio_path, transcript_path, notes_path) after run() completes."""
         return self._audio_path, self._transcript_path, self._notes_path
+
+    def _name_speakers(self, transcript: str) -> str:
+        """Replace ``Person N`` labels with names found by the summarization model.
+
+        Best effort: any failure or unusable reply leaves the labels as they are.
+        """
+        from .speaker_names import (
+            SPEAKER_NAMES_PROMPT,
+            apply_names,
+            parse_name_mapping,
+            person_labels,
+        )
+        from .summarization import create_summarization_provider
+
+        labels = person_labels(transcript)
+        if not labels:
+            return transcript
+        if self._on_status:
+            self._on_status("Identifying speakers…")
+        try:
+            provider = create_summarization_provider(
+                {**self._config, "summarization_prompt": SPEAKER_NAMES_PROMPT},
+                on_usage=with_stage(self._record_usage, "speaker_names"),
+            )
+            reply = provider.summarize(transcript)
+        except Exception as exc:
+            logger.warning("Speaker naming failed; keeping Person labels: %s", exc)
+            return transcript
+        return apply_names(transcript, parse_name_mapping(reply, labels))
 
     def _auto_title(self, notes: str) -> None:
         """Generate a title from the notes and rename the meeting directory."""

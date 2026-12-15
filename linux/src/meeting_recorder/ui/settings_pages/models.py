@@ -20,6 +20,8 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
 from meeting_recorder.config.defaults import (
+    ASSEMBLYAI_MODELS,
+    DEFAULT_ASSEMBLYAI_MODEL,
     DEFAULT_GEMINI_THINKING_LEVEL,
     GEMINI_MODELS,
     GEMINI_THINKING_LEVELS,
@@ -65,9 +67,16 @@ _THINKING_LEVEL_LABELS = {
     "high": "High",
 }
 
+_ASSEMBLYAI_MODEL_LABELS = {
+    "assemblyai-stt-3-7": "STT-3.7 (most accurate, 32 languages)",
+    "universal-2": "Universal-2 (99 languages, cheaper)",
+}
+
 _SERVICE_LABELS = {
     "gemini": "Google Gemini",
     "elevenlabs": "ElevenLabs Scribe",
+    "assemblyai": "AssemblyAI",
+    "soniox": "Soniox",
     "whisper": "Whisper (local)",
     "whisper_cpp": "whisper.cpp (local, GPU)",
     "ollama": "Ollama (local)",
@@ -155,7 +164,7 @@ class ModelsPage:
         self._ss_combo.connect("notify::selected", lambda *_: self._update_models_visibility())
         services.add(self._ss_combo)
 
-        # Shared by the cloud services (Gemini requests, ElevenLabs uploads), so it
+        # Shared by the cloud services (Gemini requests, cloud transcription jobs), so it
         # lives here rather than in a section that may be hidden.
         t_ids = [str(m) for m in LLM_TIMEOUT_OPTIONS]
         self._timeout_combo = IdComboRow(
@@ -171,6 +180,8 @@ class ModelsPage:
         # or hidden as a unit based on the selected services.
         self._gemini_section_widget = self._build_gemini_section()
         self._elevenlabs_section_widget = self._build_elevenlabs_section()
+        self._assemblyai_section_widget = self._build_assemblyai_section()
+        self._soniox_section_widget = self._build_soniox_section()
         self._whisper_section_widget = self._build_whisper_section()
         self._wcpp_section_widget = self._build_whisper_cpp_section()
         self._ollama_section_widget = self._build_ollama_section()
@@ -178,6 +189,8 @@ class ModelsPage:
         for widget in (
             self._gemini_section_widget,
             self._elevenlabs_section_widget,
+            self._assemblyai_section_widget,
+            self._soniox_section_widget,
             self._whisper_section_widget,
             self._wcpp_section_widget,
             self._ollama_section_widget,
@@ -196,6 +209,8 @@ class ModelsPage:
         vis = compute_section_visibility(ts, ss)
         self._gemini_section_widget.set_visible(vis["gemini"])
         self._elevenlabs_section_widget.set_visible(vis["elevenlabs"])
+        self._assemblyai_section_widget.set_visible(vis["assemblyai"])
+        self._soniox_section_widget.set_visible(vis["soniox"])
         self._whisper_section_widget.set_visible(vis["whisper"])
         self._wcpp_section_widget.set_visible(vis["wcpp"])
         self._ollama_section_widget.set_visible(vis["ollama"])
@@ -267,6 +282,53 @@ class ModelsPage:
         self._elevenlabs_key_entry = Adw.PasswordEntryRow(title="API key")
         self._elevenlabs_key_entry.set_text(self._cfg.get("elevenlabs_api_key", ""))
         group.add(self._elevenlabs_key_entry)
+        box.append(group)
+        return box
+
+    # -- AssemblyAI / Soniox ---------------------------------------------
+
+    # Shared description tail: these services only number speakers.
+    _NAME_PASS_NOTE = (
+        " Speakers are labelled by number, then named by your summarization model "
+        "from the conversation. Audio and transcripts are deleted from the service "
+        "as soon as the transcript is saved."
+    )
+
+    def _build_assemblyai_section(self) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        group = Adw.PreferencesGroup(
+            title="AssemblyAI",
+            description=(
+                "Cloud transcription with speaker separation (about $0.23 per hour "
+                "with STT-3.7, $0.17 with Universal-2; new accounts get free "
+                "credits)." + self._NAME_PASS_NOTE
+            ),
+        )
+        self._assemblyai_key_entry = Adw.PasswordEntryRow(title="API key")
+        self._assemblyai_key_entry.set_text(self._cfg.get("assemblyai_api_key", ""))
+        group.add(self._assemblyai_key_entry)
+        self._assemblyai_model_combo = IdComboRow(
+            "Model",
+            ASSEMBLYAI_MODELS,
+            [_ASSEMBLYAI_MODEL_LABELS[m] for m in ASSEMBLYAI_MODELS],
+            self._cfg.get("assemblyai_model", DEFAULT_ASSEMBLYAI_MODEL),
+        )
+        group.add(self._assemblyai_model_combo)
+        box.append(group)
+        return box
+
+    def _build_soniox_section(self) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        group = Adw.PreferencesGroup(
+            title="Soniox",
+            description=(
+                "Cloud transcription with speaker separation (about $0.10 per hour; "
+                "your audio is never used for training)." + self._NAME_PASS_NOTE
+            ),
+        )
+        self._soniox_key_entry = Adw.PasswordEntryRow(title="API key")
+        self._soniox_key_entry.set_text(self._cfg.get("soniox_api_key", ""))
+        group.add(self._soniox_key_entry)
         box.append(group)
         return box
 
@@ -718,6 +780,11 @@ class ModelsPage:
         cfg["summarization_service"] = self._ss_combo.get_active_id() or "gemini"
         cfg["gemini_api_key"] = self._gemini_key_entry.get_text().strip()
         cfg["elevenlabs_api_key"] = self._elevenlabs_key_entry.get_text().strip()
+        cfg["assemblyai_api_key"] = self._assemblyai_key_entry.get_text().strip()
+        cfg["assemblyai_model"] = (
+            self._assemblyai_model_combo.get_active_id() or DEFAULT_ASSEMBLYAI_MODEL
+        )
+        cfg["soniox_api_key"] = self._soniox_key_entry.get_text().strip()
         cfg["gemini_transcription_model"] = (
             self._gemini_ts_model_combo.get_active_id() or GEMINI_MODELS[0]
         )

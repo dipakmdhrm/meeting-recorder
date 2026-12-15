@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 USAGE_FILE = "usage.json"
 _FORMAT_VERSION = 1
 
-STAGES = ("transcription", "summarization", "title")
+STAGES = ("transcription", "speaker_names", "summarization", "title")
 
 
 @dataclass(frozen=True)
@@ -63,13 +63,31 @@ _LONG_PROMPT_TOKENS = 200_000
 # ElevenLabs Scribe batch transcription: $0.20 per hour of audio, billed per second.
 _ELEVENLABS_PRICE = Price(per_audio_hour=0.20)
 
+# AssemblyAI pre-recorded, per hour of audio including the $0.02/h speaker-label
+# add-on (pricing page updated 2026-12-11).
+_ASSEMBLYAI_PRICES = {
+    "assemblyai-stt-3-7": Price(per_audio_hour=0.23),
+    "universal-2": Price(per_audio_hour=0.17),
+}
+
+# Soniox async transcription: about $0.10 per hour, speaker labels included
+# (pricing page, checked 2026-12-15).
+_SONIOX_PRICE = Price(per_audio_hour=0.10)
+
 # Services that run on this machine: no API bill.
 LOCAL_SERVICES = frozenset({"whisper", "whisper_cpp", "ollama"})
 
-_STAGE_LABELS = {"transcription": "Transcription", "summarization": "Notes", "title": "Title"}
+_STAGE_LABELS = {
+    "transcription": "Transcription",
+    "speaker_names": "Speaker names",
+    "summarization": "Notes",
+    "title": "Title",
+}
 _SERVICE_LABELS = {
     "gemini": "Gemini",
     "elevenlabs": "ElevenLabs",
+    "assemblyai": "AssemblyAI",
+    "soniox": "Soniox",
     "whisper": "Whisper",
     "whisper_cpp": "whisper.cpp",
     "ollama": "Ollama",
@@ -195,10 +213,11 @@ def estimate_cost(
     """
     if service in LOCAL_SERVICES:
         return 0.0
-    if service == "elevenlabs":
-        if audio_seconds is None:
+    if service in ("elevenlabs", "assemblyai", "soniox"):
+        audio_price = _audio_price(service, model)
+        if audio_price is None or audio_seconds is None:
             return None
-        return audio_seconds / 3600 * _ELEVENLABS_PRICE.per_audio_hour
+        return audio_seconds / 3600 * audio_price.per_audio_hour
     if service != "gemini":
         return None
 
@@ -211,6 +230,15 @@ def estimate_cost(
     return (
         (tokens_in - cached) * price.input + cached * price.cached + billed_output * price.output
     ) / 1_000_000
+
+
+def _audio_price(service: str, model: str) -> Price | None:
+    """Per-hour price of an audio-billed transcription service, if known."""
+    if service == "elevenlabs":
+        return _ELEVENLABS_PRICE
+    if service == "soniox":
+        return _SONIOX_PRICE
+    return _ASSEMBLYAI_PRICES.get(model)
 
 
 def _gemini_price(model: str, on: date, input_tokens: int) -> Price | None:

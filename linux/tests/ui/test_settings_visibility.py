@@ -85,3 +85,12 @@ class TestSectionVisibility:
         assert vis["elevenlabs"] is True
         assert vis["ollama"] is True
         assert vis["elevenlabs_sep"] is True
+
+    def test_assemblyai_and_soniox_sections(self):
+        for service in ("assemblyai", "soniox"):
+            vis = compute_section_visibility(service, "gemini")
+            assert vis[service] is True
+            assert vis["gemini"] is True  # summaries and the speaker-name pass
+            assert vis["elevenlabs"] is False
+            assert vis["gpu"] is False
+            assert vis[f"{service}_sep"] is False  # nothing visible after it
