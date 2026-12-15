@@ -27,7 +27,7 @@ from ..core.job import Job, JobStatus
 from ..core.job_manager import JobManager
 from ..core.recording_controller import PendingRecording, RecordingController
 from ..core.state_machine import State
-from ..core.task_runner import CancelToken, TaskRunner
+from ..core.task_runner import TaskRunner
 from ..core.wire import job_to_dict, snapshot_to_json
 
 logger = logging.getLogger(__name__)
@@ -220,7 +220,6 @@ class Engine:
         if not job:
             return
         job.cancelled = True
-        job.token.cancel()
         # Kill the processing child if one is running for this job.
         handle = self._processors.pop(job_id, None)
         if handle is not None:
@@ -233,7 +232,6 @@ class Engine:
         if not job:
             return
         job.cancelled = False
-        job.token = CancelToken()
         self._job_manager.mark_processing(job)
         self._changed()
         self._submit_pipeline_job(job)

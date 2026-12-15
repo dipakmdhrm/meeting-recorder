@@ -207,7 +207,6 @@ def test_cancel_job_marks_cancelled_and_removes(engine, tmp_path):
     job = engine._job_manager.jobs[0]
     engine.cancel_job(job.job_id)
     assert job.cancelled is True
-    assert job.token.cancelled is True
     assert engine._job_manager.jobs == []
 
 
