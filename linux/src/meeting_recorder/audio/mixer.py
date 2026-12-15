@@ -93,3 +93,36 @@ def build_ffmpeg_command_mic_only(
         quality,
         str(output_path),
     ]
+
+
+def build_concat_command(list_path: str | Path, output_path: str | Path) -> list[str]:
+    """Build the ffmpeg command that joins the segments named in *list_path*.
+
+    The list is an ffmpeg concat-demuxer file (see ``concat_list_text``); the
+    streams are copied, not re-encoded, so joining is fast and lossless.
+    """
+    return [
+        "ffmpeg",
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(list_path),
+        "-c",
+        "copy",
+        str(output_path),
+    ]
+
+
+def concat_list_text(segments: list[Path]) -> str:
+    """The concat-demuxer list for *segments*, one quoted absolute path per line."""
+    lines = []
+    for seg in segments:
+        escaped = str(seg.resolve()).replace("'", "'\\''")
+        lines.append(f"file '{escaped}'\n")
+    return "".join(lines)

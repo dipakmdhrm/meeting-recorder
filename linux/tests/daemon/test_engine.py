@@ -2,10 +2,10 @@
 Headless tests for the daemon Engine.
 
 The RecordingController is replaced with a fake (so no recorder/GLib), the
-TaskRunner with a recording stub, the processor launcher with a fake,
-and JobManager with a temp-dir instance. This covers the snapshot/job logic
-lifted out of MainWindow — state naming, job-status-text tracking, the job-row
-actions, and the API-key / duplicate guards.
+timer with a hand-pumped ticker, the processor launcher with a fake, and
+JobManager with a temp-dir instance. This covers the snapshot/job logic: state
+naming and status text, the processing countdown as a job, job-status-text
+tracking, the job-row actions, quitting, and the API-key / duplicate guards.
 """
 
 import json
@@ -13,22 +13,32 @@ from pathlib import Path
 
 import pytest
 
+from meeting_recorder.core.job import JobStatus
 from meeting_recorder.core.job_manager import JobManager
+from meeting_recorder.core.recording_controller import Outcome, PendingRecording
 from meeting_recorder.core.state_machine import State
-from meeting_recorder.daemon.engine import Engine
+from meeting_recorder.daemon.engine import Engine, status_text
 
 
 class FakeController:
     def __init__(self, **callbacks):
         self.cb = callbacks
         self.state = State.IDLE
+        self.mode = "headphones"
+        self.elapsed = 0
+        self.saving = False
         self.calls = []
         self.started_with = None
 
     def start(self, cfg, mode, title):
         self.started_with = (mode, title)
-        self.state = State.RECORDING
-        self.cb["on_state"](State.RECORDING, "Recording…")
+        self.mode = mode
+        self._set(State.RECORDING)
+
+    def _set(self, state, saving=False):
+        self.state = state
+        self.saving = saving
+        self.cb["on_change"]()
 
     def pause(self):
         self.calls.append("pause")
@@ -36,27 +46,35 @@ class FakeController:
     def resume(self):
         self.calls.append("resume")
 
-    def stop(self, countdown_enabled):
-        self.calls.append(("stop", countdown_enabled))
-
-    def cancel_countdown(self):
-        self.calls.append("cancel_countdown")
+    def stop(self):
+        self.calls.append("stop")
 
     def cancel_and_save(self):
         self.calls.append("cancel_and_save")
+        if self.state is not State.IDLE:
+            self._set(State.IDLE, saving=True)
 
     def cancel_and_discard(self):
         self.calls.append("cancel_and_discard")
 
+    def finish(self, pending, outcome):
+        """The recorder has finished writing: report it like the real one."""
+        self.saving = False
+        self.cb["on_finished"](pending, outcome)
 
-class RecordingRunner:
-    """Records submissions without executing the worker (no real pipeline)."""
+
+class ManualTicker:
+    """Captures scheduled callbacks so tests can fire them by hand."""
 
     def __init__(self):
-        self.submissions = []
+        self.callbacks = []
 
-    def submit(self, fn, *args, on_done=None, on_error=None, description=""):
-        self.submissions.append(description)
+    def __call__(self, _interval_ms, callback):
+        self.callbacks.append(callback)
+
+    def pump(self):
+        """Fire every live callback once, dropping those that return False."""
+        self.callbacks = [cb for cb in list(self.callbacks) if cb()]
 
 
 class FakeProcessorHandle:
@@ -96,19 +114,23 @@ def engine(tmp_path, monkeypatch):
     outputs = []
     ctrl_holder = {}
     launcher = FakeLauncher()
+    ticker = ManualTicker()
+    cfg = {"output_folder": "~/m", "processing_countdown_enabled": False}
+    monkeypatch.setattr("meeting_recorder.daemon.engine.settings.load", lambda: dict(cfg))
+    monkeypatch.setattr("meeting_recorder.daemon.engine.settings.api_key_error", lambda cfg: None)
 
     def factory(**cb):
         ctrl_holder["ctrl"] = FakeController(**cb)
         return ctrl_holder["ctrl"]
 
     eng = Engine(
-        RecordingRunner(),
         on_change=lambda: changes.__setitem__("n", changes["n"] + 1),
         on_error=errors.append,
         on_output=outputs.append,
         job_manager=JobManager(),
         controller_factory=factory,
         processor_launcher=launcher,
+        schedule_tick=ticker,
     )
     eng._test = {
         "changes": changes,
@@ -116,6 +138,8 @@ def engine(tmp_path, monkeypatch):
         "outputs": outputs,
         "ctrl": ctrl_holder,
         "launcher": launcher,
+        "ticker": ticker,
+        "cfg": cfg,
     }
     return eng
 
@@ -126,12 +150,14 @@ def _paths(tmp, name="10-00"):
     return str(d / "recording.mp3"), str(d / "transcript.md"), str(d / "notes.md")
 
 
-def test_committed_recording_launches_processing(engine, tmp_path):
-    from meeting_recorder.core.recording_controller import PendingRecording
-
+def _pending(tmp_path, label="10-00 standup"):
     a, t, n = _paths(tmp_path)
-    pending = PendingRecording(Path(a), Path(t), Path(n), "10-00 standup")
-    engine._test["ctrl"]["ctrl"].cb["on_commit"](pending)
+    return PendingRecording(Path(a), Path(t), Path(n), label)
+
+
+def test_committed_recording_launches_processing(engine, tmp_path):
+    a, _t, _n = _paths(tmp_path)
+    engine._test["ctrl"]["ctrl"].finish(_pending(tmp_path), Outcome.PROCESS)
 
     launches = engine._test["launcher"].launches
     assert [launch["audio"] for launch in launches] == [a]
@@ -240,9 +266,6 @@ def test_job_folder_returns_parent(engine, tmp_path):
 
 def test_start_recording_blocks_without_api_key(engine, monkeypatch):
     monkeypatch.setattr(
-        "meeting_recorder.daemon.engine.settings.load", lambda: {"output_folder": "~/m"}
-    )
-    monkeypatch.setattr(
         "meeting_recorder.daemon.engine.settings.api_key_error", lambda cfg: "No API key set."
     )
     engine.start_recording("headphones")
@@ -250,22 +273,14 @@ def test_start_recording_blocks_without_api_key(engine, monkeypatch):
     assert engine._test["ctrl"]["ctrl"].started_with is None
 
 
-def test_start_recording_starts_with_key(engine, monkeypatch):
-    monkeypatch.setattr(
-        "meeting_recorder.daemon.engine.settings.load", lambda: {"output_folder": "~/m"}
-    )
-    monkeypatch.setattr("meeting_recorder.daemon.engine.settings.api_key_error", lambda cfg: None)
+def test_start_recording_starts_with_key(engine):
     engine.set_title("Weekly sync")
     engine.start_recording("speaker")
     assert engine._test["ctrl"]["ctrl"].started_with == ("speaker", "Weekly sync")
 
 
-def test_title_is_used_by_one_recording_only(engine, monkeypatch):
+def test_title_is_used_by_one_recording_only(engine):
     # A tray start sends no SetTitle, so it must not reuse the previous title.
-    monkeypatch.setattr(
-        "meeting_recorder.daemon.engine.settings.load", lambda: {"output_folder": "~/m"}
-    )
-    monkeypatch.setattr("meeting_recorder.daemon.engine.settings.api_key_error", lambda cfg: None)
     ctrl = engine._test["ctrl"]["ctrl"]
     engine.set_title("Standup")
     engine.start_recording("headphones")
@@ -327,3 +342,151 @@ def test_dismiss_drops_cost(engine, tmp_path):
     job = _job_with_usage(engine, tmp_path)
     engine.dismiss_job(job["job_id"])
     assert job["job_id"] not in engine._job_cost_text
+
+
+# ── recording status ──────────────────────────────────────────────────────────
+
+
+class TestStatusText:
+    def test_recording_names_the_mode(self):
+        assert status_text(State.RECORDING, "speaker", False, "") == "Recording… (speaker mode)"
+
+    def test_paused(self):
+        assert status_text(State.PAUSED, "headphones", False, "") == "Paused"
+
+    def test_saving_wins_over_the_last_notice(self):
+        assert status_text(State.IDLE, "headphones", True, "x") == "Saving recording…"
+
+    def test_idle_shows_the_last_outcome_or_ready(self):
+        assert status_text(State.IDLE, "headphones", False, "") == "Ready to record"
+        notice = "Recording discarded."
+        assert status_text(State.IDLE, "headphones", False, notice) == notice
+
+
+def test_snapshot_reports_recording_and_elapsed(engine):
+    engine.start_recording("headphones")
+    engine._test["ctrl"]["ctrl"].elapsed = 65
+    snap = json.loads(engine.snapshot_json())
+    assert snap["state"] == "recording"
+    assert snap["status"] == "Recording… (headphones mode)"
+    assert snap["elapsed"] == 65
+    assert snap["countdown"] == 0
+
+
+def test_timer_refreshes_while_recording_and_stops_when_idle(engine):
+    ticker = engine._test["ticker"]
+    ctrl = engine._test["ctrl"]["ctrl"]
+    engine.start_recording("headphones")
+    assert len(ticker.callbacks) == 1
+
+    before = engine._test["changes"]["n"]
+    ctrl.elapsed = 1
+    ticker.pump()
+    assert engine._test["changes"]["n"] == before + 1
+    ticker.pump()  # elapsed unchanged (e.g. paused): no redundant snapshot
+    assert engine._test["changes"]["n"] == before + 1
+
+    ctrl._set(State.IDLE)
+    ticker.pump()
+    assert ticker.callbacks == []
+
+
+def test_saved_recording_reports_paths_and_notice(engine, tmp_path):
+    pending = _pending(tmp_path)
+    pending.audio_path.write_bytes(b"x")
+    engine._test["ctrl"]["ctrl"].finish(pending, Outcome.SAVE)
+    assert engine._test["outputs"] == [f"Audio: {pending.audio_path}"]
+    assert json.loads(engine.snapshot_json())["status"] == "Recording saved (no transcription)."
+    assert engine._job_manager.jobs == []
+
+
+def test_discarded_recording_sets_notice_until_next_start(engine, tmp_path):
+    engine._test["ctrl"]["ctrl"].finish(_pending(tmp_path), Outcome.DISCARD)
+    assert json.loads(engine.snapshot_json())["status"] == "Recording discarded."
+    engine.start_recording("headphones")
+    engine._test["ctrl"]["ctrl"]._set(State.IDLE)
+    assert json.loads(engine.snapshot_json())["status"] == "Ready to record"
+
+
+# ── processing countdown (a job, not a recording state) ──────────────────────
+
+
+def _stop_with_countdown(engine, tmp_path):
+    engine._test["cfg"]["processing_countdown_enabled"] = True
+    engine._test["ctrl"]["ctrl"].finish(_pending(tmp_path), Outcome.PROCESS)
+    return json.loads(engine.snapshot_json())["jobs"][0]
+
+
+def test_countdown_job_launches_after_five_seconds(engine, tmp_path):
+    job = _stop_with_countdown(engine, tmp_path)
+    assert job["status"] == "processing"  # older windows render it with Cancel
+    assert job["status_text"] == "Starting transcription in 5s…"
+    launcher, ticker = engine._test["launcher"], engine._test["ticker"]
+
+    for remaining in (4, 3, 2, 1):
+        ticker.pump()
+        assert json.loads(engine.snapshot_json())["jobs"][0]["status_text"] == (
+            f"Starting transcription in {remaining}s…"
+        )
+    assert launcher.launches == []
+
+    ticker.pump()
+    assert len(launcher.launches) == 1
+    assert ticker.callbacks == []
+
+
+def test_cancelling_the_countdown_job_never_launches(engine, tmp_path):
+    job = _stop_with_countdown(engine, tmp_path)
+    engine.cancel_job(job["job_id"])
+    for _ in range(6):
+        engine._test["ticker"].pump()
+    assert engine._test["launcher"].launches == []
+    assert engine._job_manager.jobs == []
+
+
+def test_cancel_countdown_method_cancels_the_newest_countdown(engine, tmp_path):
+    # D-Bus CancelCountdown, still called by windows from older versions.
+    _stop_with_countdown(engine, tmp_path)
+    engine._test["ctrl"]["ctrl"].finish(_pending(tmp_path, "second"), Outcome.PROCESS)
+    engine.cancel_countdown()
+    assert [j.label for j in engine._job_manager.jobs] == ["10-00 standup"]
+
+
+def test_recording_can_start_during_a_countdown(engine, tmp_path):
+    _stop_with_countdown(engine, tmp_path)
+    engine.start_recording("headphones")
+    assert engine.state_name() == "recording"
+
+
+# ── quitting ─────────────────────────────────────────────────────────────────
+
+
+def test_quit_when_idle_is_ready_at_once(engine):
+    ready = []
+    engine.prepare_quit(lambda: ready.append(True))
+    assert ready == [True]
+
+
+def test_quit_waits_until_the_recording_is_saved(engine, tmp_path):
+    engine.start_recording("headphones")
+    ready = []
+    engine.prepare_quit(lambda: ready.append(True))
+    ctrl = engine._test["ctrl"]["ctrl"]
+    assert "cancel_and_save" in ctrl.calls
+    assert ready == []
+
+    ctrl.finish(_pending(tmp_path), Outcome.SAVE)
+    assert ready == [True]
+
+
+def test_recording_finishing_during_quit_is_queued_not_launched(engine, tmp_path):
+    ctrl = engine._test["ctrl"]["ctrl"]
+    ctrl.saving = True  # an earlier Stop is still joining segments
+    ready = []
+    engine.prepare_quit(lambda: ready.append(True))
+    assert ready == []
+
+    ctrl.finish(_pending(tmp_path), Outcome.PROCESS)
+    assert ready == [True]
+    assert engine._test["launcher"].launches == []
+    assert engine._job_manager.jobs[0].status is JobStatus.PROCESSING  # restored as Retry

@@ -23,6 +23,10 @@ from .install_manager import InstallManager
 
 logger = logging.getLogger(__name__)
 
+# Longest a quit waits for an active recording to be saved (ffmpeg flushing and
+# the segments being joined) before exiting anyway.
+_QUIT_TIMEOUT_S = 15
+
 
 class Daemon:
     def __init__(self) -> None:
@@ -30,9 +34,10 @@ class Daemon:
         self._runner = TaskRunner()
         self._tray = None
         self._call_detector = None
+        self._quitting = False
+        self._quit_done = False
 
         self._engine = Engine(
-            self._runner,
             on_change=self._on_engine_change,
             on_error=self._on_engine_error,
             on_output=self._on_engine_output,
@@ -77,18 +82,29 @@ class Daemon:
         return 0
 
     def quit(self) -> None:
+        if self._quitting:
+            return
+        self._quitting = True
         logger.info("Daemon shutting down")
         # Kill the window child first so a kept-in-memory (hidden) window doesn't
         # outlive us and double up on the next daemon's PresentWindow broadcast.
         self._service.shutdown_window()
         if self._call_detector is not None:
             self._call_detector.stop()
-        # Finish any active recording (keep audio) and let in-flight jobs drain.
-        self._engine.prepare_quit()
+        # Save any active recording (keeping the audio) before exiting; the
+        # recorder finishes asynchronously on this loop, so keep it running.
+        GLib.timeout_add_seconds(_QUIT_TIMEOUT_S, self._finish_quit)
+        self._engine.prepare_quit(self._finish_quit)
+
+    def _finish_quit(self) -> bool:
+        if self._quit_done:
+            return GLib.SOURCE_REMOVE
+        self._quit_done = True
         abandoned = self._runner.shutdown(grace_seconds=10)
         if abandoned:
             logger.warning("Exited with unfinished background tasks: %s", ", ".join(abandoned))
         self._loop.quit()
+        return GLib.SOURCE_REMOVE
 
     def _on_signal(self) -> bool:
         self.quit()

@@ -9,10 +9,13 @@ and fires ``on_change`` whenever it mutates. The daemon wires that callback to
 the tray and to the D-Bus service, so the tray and the (separate) window
 process both render the same state.
 
-Threading contract is unchanged from the window: public methods are main-thread
-only; ``on_tick``/``on_recorder_error`` arrive on recorder worker threads and are
-marshalled back with ``idle_call``; processing-child callbacks arrive on the
-GLib main loop, so all job mutation happens on the main thread.
+The optional processing countdown lives here, not in the recording: a stopped
+recording becomes a job whose processor launches after ``COUNTDOWN_SECONDS``,
+shown as the job's status text with the usual Cancel button. Older windows
+render that unchanged, and a new recording can start while it counts down.
+
+Everything runs on the GLib main loop (the recorder and the processing children
+report there), so all state and job mutation happens on the main thread.
 """
 
 from __future__ import annotations
@@ -25,28 +28,47 @@ from pathlib import Path
 from ..config import settings
 from ..core.job import Job, JobStatus
 from ..core.job_manager import JobManager
-from ..core.recording_controller import PendingRecording, RecordingController
+from ..core.recording_controller import Outcome, PendingRecording, RecordingController
 from ..core.state_machine import State
-from ..core.task_runner import TaskRunner
 from ..core.wire import job_to_dict, snapshot_to_json
 
 logger = logging.getLogger(__name__)
 
-
-def idle_call(func, *args):
-    """Marshal onto the GLib main loop. Imported lazily so the engine module is
-    importable without PyGObject (the headless test env has no gi)."""
-    from ..utils.glib_bridge import idle_call as _idle_call
-
-    _idle_call(func, *args)
-
+COUNTDOWN_SECONDS = 5
 
 _STATE_NAMES = {
     State.IDLE: "idle",
     State.RECORDING: "recording",
     State.PAUSED: "paused",
-    State.COUNTDOWN: "idle",  # tray shows idle art during the stop countdown
 }
+
+_NOTICES = {
+    Outcome.PROCESS: "",
+    Outcome.SAVE: "Recording saved (no transcription).",
+    Outcome.DISCARD: "Recording discarded.",
+}
+
+
+def status_text(state: State, mode: str, saving: bool, notice: str) -> str:
+    """The status line under the recorder controls. Pure."""
+    if state is State.RECORDING:
+        mode_label = "headphones" if mode == "headphones" else "speaker"
+        return f"Recording… ({mode_label} mode)"
+    if state is State.PAUSED:
+        return "Paused"
+    if saving:
+        return "Saving recording…"
+    return notice or "Ready to record"
+
+
+def countdown_text(remaining: int) -> str:
+    return f"Starting transcription in {remaining}s…"
+
+
+def _glib_schedule_tick(interval_ms: int, callback: Callable[[], bool]) -> None:
+    from gi.repository import GLib
+
+    GLib.timeout_add(interval_ms, callback)
 
 
 class Engine:
@@ -54,22 +76,29 @@ class Engine:
 
     def __init__(
         self,
-        runner: TaskRunner,
         *,
         on_change: Callable[[], None],
         on_error: Callable[[str], None],
         on_output: Callable[[str], None],
         job_manager: JobManager | None = None,
-        controller_factory: Callable[..., object] | None = None,
+        controller_factory: Callable[..., RecordingController] | None = None,
         processor_launcher: object | None = None,
+        schedule_tick: Callable[[int, Callable[[], bool]], None] | None = None,
     ) -> None:
         self._on_change = on_change
         self._on_error_cb = on_error
         self._on_output = on_output
+        self._schedule_tick = schedule_tick or _glib_schedule_tick
 
-        self._status = "Ready to record"
-        self._elapsed = 0
-        self._countdown = 0
+        # Outcome of the last recording ("Recording discarded."), cleared on start.
+        self._notice = ""
+        self._ticking = False
+        self._last_elapsed = 0
+        # job_id -> seconds left before its processor launches.
+        self._countdowns: dict[int, int] = {}
+        self._pending_title: str | None = None
+        # Set by prepare_quit(); called once no recording is left to save.
+        self._quit_waiter: Callable[[], None] | None = None
         self._job_status_text: dict[int, str] = {}
         # Estimated AI cost per job ("$0.04 est."), reported by the processor
         # child; transient like the status text (restored jobs have none).
@@ -81,18 +110,12 @@ class Engine:
         self._processors: dict[int, object] = {}
 
         # controller_factory / job_manager are injectable so the engine is
-        # unit-testable headless (fake controller + runner + temp JobManager),
-        # mirroring the RecordingController test harness.
-        factory = controller_factory or (lambda **cb: RecordingController(runner, **cb))
+        # unit-testable headless (fake controller + temp JobManager).
+        factory = controller_factory or RecordingController
         self._controller = factory(
-            on_state=self._on_state,
+            on_change=self._on_controller_change,
             on_error=self._emit_error,
-            on_commit=self._on_recording_committed,
-            on_saved=self._on_recording_saved,
-            on_discarded=lambda: None,
-            on_countdown=self._on_countdown_tick,
-            on_timer=self._on_tick,
-            on_recorder_error=self._on_recording_error,
+            on_finished=self._on_recording_finished,
         )
         self._job_manager = job_manager or JobManager()
 
@@ -115,13 +138,15 @@ class Engine:
         ]
 
     def snapshot_json(self) -> str:
-        state = self._controller.state
-        wire_state = "countdown" if state == State.COUNTDOWN else _STATE_NAMES.get(state, "idle")
+        ctrl = self._controller
+        status = status_text(ctrl.state, ctrl.mode, ctrl.saving, self._notice)
         job_dicts = [
             job_to_dict(j, self._job_status_text.get(j.job_id), self._job_cost_text.get(j.job_id))
             for j in self._job_manager.jobs
         ]
-        return snapshot_to_json(wire_state, self._status, self._elapsed, self._countdown, job_dicts)
+        # The wire keeps its "countdown" field for older windows; it is always 0
+        # now that the countdown is a job.
+        return snapshot_to_json(self.state_name(), status, ctrl.elapsed, 0, job_dicts)
 
     def restore_persisted_jobs(self) -> None:
         """Re-offer jobs from the previous session (crash/quit recovery)."""
@@ -146,8 +171,6 @@ class Engine:
         title, self._pending_title = self._pending_title, None
         self._controller.start(cfg, mode, title)
 
-    _pending_title: str | None = None
-
     def set_title(self, title: str | None) -> None:
         self._pending_title = title or None
 
@@ -158,11 +181,13 @@ class Engine:
         self._controller.resume()
 
     def stop(self) -> None:
-        cfg = settings.load()
-        self._controller.stop(cfg.get("processing_countdown_enabled", False))
+        self._controller.stop()
 
     def cancel_countdown(self) -> None:
-        self._controller.cancel_countdown()
+        """Cancel the newest job still counting down (the D-Bus CancelCountdown
+        method, kept for windows from before the countdown became a job)."""
+        if self._countdowns:
+            self.cancel_job(max(self._countdowns))
 
     def cancel_and_save(self) -> None:
         self._controller.cancel_and_save()
@@ -170,9 +195,14 @@ class Engine:
     def cancel_and_discard(self) -> None:
         self._controller.cancel_and_discard()
 
-    def prepare_quit(self) -> None:
-        """Stop any active recording (keeping audio) before the daemon exits."""
+    def prepare_quit(self, on_ready: Callable[[], None]) -> None:
+        """Stop any active recording, keeping the audio, and call ``on_ready``
+        once nothing is left to save. Jobs still counting down are not started;
+        they come back as interrupted jobs with Retry."""
+        self._quit_waiter = on_ready
+        self._countdowns.clear()
         self._controller.cancel_and_save()
+        self._check_quit_ready()
 
     # ------------------------------------------------------------------
     # Job creation from the window (paths already resolved UI-side)
@@ -220,6 +250,7 @@ class Engine:
         if not job:
             return
         job.cancelled = True
+        self._countdowns.pop(job_id, None)
         # Kill the processing child if one is running for this job.
         handle = self._processors.pop(job_id, None)
         if handle is not None:
@@ -255,22 +286,58 @@ class Engine:
     # Controller callbacks (main-thread)
     # ------------------------------------------------------------------
 
-    def _on_state(self, state: State, status: str) -> None:
-        self._status = status or self._status
-        if state == State.IDLE:
-            self._elapsed = 0
-            self._countdown = 0
+    def _on_controller_change(self) -> None:
+        if self._controller.state is State.RECORDING:
+            self._notice = ""
+        self._start_ticking()
         self._changed()
+        self._check_quit_ready()
 
-    def _on_recording_committed(self, pending: PendingRecording) -> None:
+    def _on_recording_finished(self, pending: PendingRecording, outcome: Outcome) -> None:
+        self._notice = _NOTICES[outcome]
+        if outcome is Outcome.SAVE:
+            self._on_recording_saved(pending)
+        if outcome is Outcome.PROCESS:
+            self._queue_recording(pending)
+        self._changed()
+        self._check_quit_ready()
+
+    def _queue_recording(self, pending: PendingRecording) -> None:
         job = self._job_manager.create(
             audio_path=pending.audio_path,
             transcript_path=pending.transcript_path,
             notes_path=pending.notes_path,
             label=pending.label,
         )
-        self._changed()
+        if self._quit_waiter is not None:
+            return  # quitting: restored next start as an interrupted job with Retry
+        if not settings.load().get("processing_countdown_enabled", False):
+            self._launch_processor(job)
+            return
+        self._countdowns[job.job_id] = COUNTDOWN_SECONDS
+        self._job_status_text[job.job_id] = countdown_text(COUNTDOWN_SECONDS)
+        self._schedule_tick(1000, lambda: self._countdown_tick(job))
+
+    def _countdown_tick(self, job: Job) -> bool:
+        remaining = self._countdowns.get(job.job_id)
+        if remaining is None:
+            return False  # cancelled
+        remaining -= 1
+        if remaining > 0:
+            self._countdowns[job.job_id] = remaining
+            self._set_job_status_text(job.job_id, countdown_text(remaining))
+            return True
+        del self._countdowns[job.job_id]
         self._launch_processor(job)
+        return False
+
+    def _check_quit_ready(self) -> None:
+        if self._quit_waiter is None:
+            return
+        if self._controller.state is not State.IDLE or self._controller.saving:
+            return
+        waiter, self._quit_waiter = self._quit_waiter, None
+        waiter()
 
     def _on_recording_saved(self, pending: PendingRecording) -> None:
         paths = []
@@ -283,23 +350,23 @@ class Engine:
         if paths:
             self._on_output("\n".join(paths))
 
-    def _on_countdown_tick(self, remaining: int) -> None:
-        self._countdown = remaining
-        self._status = f"Starting transcription in {remaining}s…"
-        self._changed()
+    # --- elapsed-time refresh while recording ---
 
-    # --- recorder worker-thread callbacks (marshalled onto main thread) ---
+    def _start_ticking(self) -> None:
+        if self._ticking or self._controller.state is State.IDLE:
+            return
+        self._ticking = True
+        self._schedule_tick(1000, self._tick)
 
-    def _on_tick(self, elapsed: int) -> None:
-        idle_call(self._update_timer, elapsed)
-
-    def _update_timer(self, elapsed: int) -> None:
-        self._elapsed = elapsed
-        self._changed()
-
-    def _on_recording_error(self, msg: str) -> None:
-        idle_call(self._controller.abort_to_idle)
-        idle_call(self._emit_error, msg)
+    def _tick(self) -> bool:
+        if self._controller.state is State.IDLE:
+            self._ticking = False
+            return False
+        elapsed = self._controller.elapsed
+        if elapsed != self._last_elapsed:
+            self._last_elapsed = elapsed
+            self._changed()
+        return True
 
     # ------------------------------------------------------------------
     # Pipeline — runs in a short-lived child process (memory isolation)

@@ -3,17 +3,16 @@ The recording lifecycle state machine, extracted from the main window so the
 legal transitions are explicit and unit-tested instead of implied by button
 guard clauses scattered through the UI.
 
-State → what the user can do:
+State -> what the user can do:
 
-- IDLE:       start recording (→ RECORDING)
-- RECORDING:  pause (→ PAUSED), stop with countdown (→ COUNTDOWN),
-              stop/cancel/cancel-save (→ IDLE)
-- PAUSED:     resume (→ RECORDING), stop with countdown (→ COUNTDOWN),
-              stop/cancel/cancel-save (→ IDLE)
-- COUNTDOWN:  countdown expires or is cancelled (→ IDLE)
+- IDLE:       start recording (-> RECORDING)
+- RECORDING:  pause (-> PAUSED), stop/cancel/cancel-save (-> IDLE)
+- PAUSED:     resume (-> RECORDING), stop/cancel/cancel-save (-> IDLE)
 
-Self-transitions are legal everywhere: the UI re-enters the current state to
-refresh status text (e.g. IDLE → IDLE with a new message).
+The optional countdown before processing is a job in the engine's queue, not a
+recording state, so a new recording can start while it runs.
+
+Self-transitions are legal everywhere.
 """
 
 from __future__ import annotations
@@ -25,14 +24,12 @@ class State(Enum):
     IDLE = auto()
     RECORDING = auto()
     PAUSED = auto()
-    COUNTDOWN = auto()
 
 
 _ALLOWED: dict[State, frozenset[State]] = {
     State.IDLE: frozenset({State.RECORDING}),
-    State.RECORDING: frozenset({State.PAUSED, State.COUNTDOWN, State.IDLE}),
-    State.PAUSED: frozenset({State.RECORDING, State.COUNTDOWN, State.IDLE}),
-    State.COUNTDOWN: frozenset({State.IDLE}),
+    State.RECORDING: frozenset({State.PAUSED, State.IDLE}),
+    State.PAUSED: frozenset({State.RECORDING, State.IDLE}),
 }
 
 
