@@ -260,6 +260,20 @@ def test_start_recording_starts_with_key(engine, monkeypatch):
     assert engine._test["ctrl"]["ctrl"].started_with == ("speaker", "Weekly sync")
 
 
+def test_title_is_used_by_one_recording_only(engine, monkeypatch):
+    # A tray start sends no SetTitle, so it must not reuse the previous title.
+    monkeypatch.setattr(
+        "meeting_recorder.daemon.engine.settings.load", lambda: {"output_folder": "~/m"}
+    )
+    monkeypatch.setattr("meeting_recorder.daemon.engine.settings.api_key_error", lambda cfg: None)
+    ctrl = engine._test["ctrl"]["ctrl"]
+    engine.set_title("Standup")
+    engine.start_recording("headphones")
+    ctrl.state = State.IDLE
+    engine.start_recording("headphones")
+    assert ctrl.started_with == ("headphones", None)
+
+
 # ── job cost ──────────────────────────────────────────────────────────────────
 
 _TOTALS = {

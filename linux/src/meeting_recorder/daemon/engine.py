@@ -141,10 +141,11 @@ class Engine:
         if key_missing:
             self._emit_error(key_missing)
             return
-        self._controller.start(cfg, mode, self._pending_title)
+        # The window sends SetTitle right before StartRecording; the tray sends no
+        # title. Consume it so a later tray start doesn't reuse an old title.
+        title, self._pending_title = self._pending_title, None
+        self._controller.start(cfg, mode, title)
 
-    # The window sends the meeting title with the start command; keep the last
-    # one so a tray-initiated start still records without a title.
     _pending_title: str | None = None
 
     def set_title(self, title: str | None) -> None:
