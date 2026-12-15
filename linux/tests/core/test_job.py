@@ -24,12 +24,6 @@ class TestJobDefaults:
     def test_new_job_not_cancelled(self):
         job = _job()
         assert job.cancelled is False
-        assert job.token.cancelled is False
-
-    def test_each_job_gets_its_own_token(self):
-        a, b = _job(), _job(job_id=2)
-        a.token.cancel()
-        assert b.token.cancelled is False
 
 
 class TestActionsForStatus:

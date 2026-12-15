@@ -23,6 +23,8 @@ DAEMON_FLAG = "--daemon"
 WINDOW_FLAG = "--window"
 PROCESS_FLAG = "--process"
 INSTALL_FLAG = "--install"
+# With --process: generate a title for an existing meeting folder.
+TITLE_FLAG = "--title"
 
 
 def resolve_run_mode(argv: Sequence[str]) -> str:

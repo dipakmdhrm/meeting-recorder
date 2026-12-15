@@ -11,7 +11,6 @@ production, a synchronous callable in tests).
 from __future__ import annotations
 
 import json
-import threading
 from collections.abc import Callable
 
 import gi
@@ -41,6 +40,7 @@ from meeting_recorder.config.defaults import (
 
 from ...core import install_spec as ispec
 from ...core.install_spec import InstallSpec, spec_to_json
+from ...core.task_runner import TaskRunner
 from ...services.ollama_service import OllamaClient
 from ...services.system_installer import (
     CudaInstaller,
@@ -51,11 +51,10 @@ from ...services.system_installer import (
 )
 from ...services.whisper_cpp_service import (
     WhisperCppBuilder,
-    WhisperCppModelDownloader,
     WhisperCppStatusChecker,
     detect_gpu_backend,
 )
-from ...services.whisper_service import WhisperDownloader, WhisperStatusChecker
+from ...services.whisper_service import WhisperStatusChecker
 from ...utils.gtk_compat import remove_all_children
 from ..model_row_grid import ModelRowGrid
 from ..settings_visibility import compute_section_visibility
@@ -92,7 +91,6 @@ class ModelsPage:
         cfg: dict,
         *,
         whisper_checker: WhisperStatusChecker | None = None,
-        whisper_downloader: WhisperDownloader | None = None,
         ollama_client: OllamaClient | None = None,
         ollama_installer: OllamaInstaller | None = None,
         cuda_installer: CudaInstaller | None = None,
@@ -100,21 +98,21 @@ class ModelsPage:
         whisper_engine_installer: WhisperEngineInstaller | None = None,
         whisper_cpp_builder: WhisperCppBuilder | None = None,
         whisper_cpp_checker: WhisperCppStatusChecker | None = None,
-        whisper_cpp_downloader: WhisperCppModelDownloader | None = None,
         gpu_vendor: str | None = None,
         dispatcher: Callable = GLib.idle_add,
         engine=None,
+        runner: TaskRunner | None = None,
     ) -> None:
         # --- injected dependencies (real defaults for production) ---
         self._cfg = cfg
         self._dispatch = dispatcher
+        self._runner = runner or TaskRunner()
         # The daemon proxy. Installs/downloads are started on it and run in a
         # daemon-spawned child process, so they survive this window closing and
         # never load the heavy faster-whisper stack into the daemon. The status
         # checkers below stay here (read-only filesystem/HTTP probes).
         self._engine = engine
         self._whisper_checker = whisper_checker or WhisperStatusChecker()
-        self._whisper_dl = whisper_downloader or WhisperDownloader()
         self._ollama = ollama_client or OllamaClient()
         self._ollama_inst = ollama_installer or OllamaInstaller()
         self._cuda_inst = cuda_installer or CudaInstaller()
@@ -124,7 +122,6 @@ class ModelsPage:
         self._whisper_eng_inst = whisper_engine_installer or WhisperEngineInstaller()
         self._wcpp_builder = whisper_cpp_builder or WhisperCppBuilder()
         self._wcpp_checker = whisper_cpp_checker or WhisperCppStatusChecker()
-        self._wcpp_dl = whisper_cpp_downloader or WhisperCppModelDownloader()
         self._gpu_vendor = gpu_vendor if gpu_vendor is not None else detect_gpu_vendor()
 
         # --- widget references populated during build ---
@@ -622,9 +619,9 @@ class ModelsPage:
     # ------------------------------------------------------------------
 
     def refresh_local_model_statuses(self) -> None:
-        threading.Thread(target=self._check_whisper_statuses, daemon=True).start()
-        threading.Thread(target=self._check_whisper_cpp_statuses, daemon=True).start()
-        threading.Thread(target=self._check_ollama_statuses, daemon=True).start()
+        self._runner.submit(self._check_whisper_statuses, description="whisper status")
+        self._runner.submit(self._check_whisper_cpp_statuses, description="whisper.cpp status")
+        self._runner.submit(self._check_ollama_statuses, description="ollama status")
 
     def _check_whisper_statuses(self) -> None:
         if self._whisper_grid is None:  # engine not installed yet
@@ -694,7 +691,7 @@ class ModelsPage:
     def _start_install(self, spec: InstallSpec) -> None:
         """Hand an install to the daemon (runs in a child, survives window close)."""
         if self._engine is not None:
-            self._engine.start_install(spec_to_json(spec))
+            self._engine.call("StartInstall", spec_to_json(spec))
 
     def _grid_for_kind(self, kind: str):
         return {
@@ -748,7 +745,7 @@ class ModelsPage:
         if self._engine is None:
             return
         try:
-            running = json.loads(self._engine.get_installs())
+            running = json.loads(self._engine.call_value("GetInstalls") or "[]")
         except Exception:
             return
         for entry in running:

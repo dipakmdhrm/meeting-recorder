@@ -48,20 +48,20 @@ class TestEstimateCost:
     )
     def test_gemini_list_prices(self, model, per_million_in, per_million_out):
         # 100k tokens stays under the 200k long-prompt threshold.
-        cost, _ = estimate_cost(
+        cost = estimate_cost(
             "gemini", model, input_tokens=100_000, output_tokens=100_000, on=date(2026, 12, 15)
         )
         assert cost == pytest.approx((per_million_in + per_million_out) / 10)
 
     def test_thinking_tokens_bill_at_output_rate(self):
-        cost, _ = estimate_cost(
+        cost = estimate_cost(
             "gemini", "gemini-4-carbon", thinking_tokens=1_000_000, on=date(2026, 12, 15)
         )
         assert cost == pytest.approx(20.00)
 
     def test_cached_tokens_bill_at_cache_rate(self):
         # Input count includes the cached tokens.
-        cost, _ = estimate_cost(
+        cost = estimate_cost(
             "gemini",
             "gemini-4-carbon",
             input_tokens=1_000_000,
@@ -71,42 +71,39 @@ class TestEstimateCost:
         assert cost == pytest.approx(0.6 * 4.00 + 0.4 * 0.20)
 
     def test_pro_long_prompt_tier(self):
-        cost, price = estimate_cost(
+        cost = estimate_cost(
             "gemini", "gemini-3.1-pro-preview", input_tokens=250_000, on=date(2026, 12, 15)
         )
-        assert price is not None and price.input == 4.00
         assert cost == pytest.approx(0.25 * 4.00)
 
     @pytest.mark.parametrize(
         "day, per_million_in", [(date(2026, 12, 31), 0.75), (date(2027, 1, 1), 1.50)]
     )
     def test_flash_price_change_on_new_year(self, day, per_million_in):
-        cost, _ = estimate_cost("gemini", "gemini-3.8-flash", input_tokens=1_000_000, on=day)
+        cost = estimate_cost("gemini", "gemini-3.8-flash", input_tokens=1_000_000, on=day)
         assert cost == pytest.approx(per_million_in)
 
     def test_elevenlabs_bills_audio_per_second(self):
-        cost, price = estimate_cost("elevenlabs", "scribe_v3", audio_seconds=1800)
-        assert cost == pytest.approx(0.10)
-        assert price is not None and price.per_audio_hour == 0.20
+        assert estimate_cost("elevenlabs", "scribe_v3", audio_seconds=1800) == pytest.approx(0.10)
 
     def test_elevenlabs_without_duration_is_unknown(self):
-        assert estimate_cost("elevenlabs", "scribe_v3") == (None, None)
+        assert estimate_cost("elevenlabs", "scribe_v3") is None
 
     @pytest.mark.parametrize("service", ["whisper", "whisper_cpp", "ollama"])
     def test_local_services_are_free(self, service):
-        cost, _ = estimate_cost(service, "any", input_tokens=5_000, output_tokens=5_000)
+        cost = estimate_cost(service, "any", input_tokens=5_000, output_tokens=5_000)
         assert cost == 0.0
 
     @pytest.mark.parametrize("service, model", [("gemini", "gemini-9-unknown"), ("other", "x")])
     def test_unknown_model_or_service_has_no_cost(self, service, model):
-        assert estimate_cost(service, model, input_tokens=10) == (None, None)
+        assert estimate_cost(service, model, input_tokens=10) is None
 
 
 # ── new_record ────────────────────────────────────────────────────────────────
 
 
 class TestNewRecord:
-    def test_records_tokens_cost_and_price(self):
+    def test_records_tokens_and_costs_them_on_read(self):
         record = new_record(
             "transcription",
             "gemini",
@@ -120,7 +117,10 @@ class TestNewRecord:
         )
         assert record.time == "2026-12-15T10:02:11"
         assert record.cost_usd == pytest.approx((3635 * 4.00 + 756 * 20.00) / 1_000_000)
-        assert record.price == {"input": 4.0, "output": 20.0, "cached": 0.2}
+
+    def test_stores_no_cost_or_price(self):
+        stored = _gemini().to_dict()
+        assert "cost_usd" not in stored and "price" not in stored
 
     def test_prices_by_concrete_model_version(self):
         record = new_record(
@@ -199,11 +199,23 @@ class TestOldMeetingsNeverError:
         assert read_usage(tmp_path) == [good]
 
     def test_wrong_typed_fields_become_none(self, tmp_path):
-        bad_tokens = {**_gemini().to_dict(), "input_tokens": "many", "cost_usd": True}
+        bad_tokens = {**_gemini().to_dict(), "input_tokens": "many"}
         (tmp_path / USAGE_FILE).write_text(json.dumps({"calls": [bad_tokens]}))
 
         [record] = read_usage(tmp_path)
-        assert record.input_tokens is None and record.cost_usd is None
+        assert record.input_tokens is None
+
+    def test_older_files_with_stored_cost_are_recomputed(self, tmp_path):
+        # Written by the previous version, which stored a cost and price per call.
+        old = {
+            **_gemini(input_tokens=1_000_000).to_dict(),
+            "cost_usd": 99.0,
+            "price": {"input": 99.0},
+        }
+        (tmp_path / USAGE_FILE).write_text(json.dumps({"version": 1, "calls": [old]}))
+
+        [record] = read_usage(tmp_path)
+        assert record.cost_usd == pytest.approx(4.00)  # gemini-4-carbon input rate
 
     def test_no_records_means_no_totals(self):
         assert summarize_usage([]) is None

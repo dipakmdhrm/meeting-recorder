@@ -1,11 +1,12 @@
 """
-Per-meeting AI usage: one record per successful API call (tokens, audio length,
-estimated cost), stored in ``usage.json`` next to the meeting's transcript.
+Per-meeting AI usage: one record per successful API call (service, model,
+tokens, audio length), stored in ``usage.json`` next to the meeting's transcript.
 
 Stdlib only, so the GTK-free daemon and the Library can import it cheaply.
-Costs are estimates at paid-tier list prices: the APIs do not say whether a
-key is on a free tier. Each record stores the price it was costed at, so later
-price changes never rewrite history.
+Costs are estimates at paid-tier list prices (the APIs do not say whether a key
+is on a free tier), computed when read from the price table below as it stands
+today, so a price change applies to old meetings too. Files written by earlier
+versions also stored a cost and price per call; those fields are ignored.
 
 Reading never raises: old meetings have no usage.json, and a damaged file must
 not break the Library.
@@ -41,7 +42,8 @@ class Price:
 
 # Gemini Standard paid-tier list prices (USD per 1M tokens, prompts <= 200k tokens),
 # from the Gemini API pricing page, checked 2026-12-15. Thinking tokens bill at the
-# output rate. Each model lists (effective_from, price) entries, oldest first.
+# output rate. Each model lists (effective_from, price) entries, oldest first; the
+# entry in effect today is the current price.
 _GEMINI_PRICES: dict[str, list[tuple[date, Price]]] = {
     "gemini-3.8-flash": [
         (date.min, Price(input=0.75, output=3.75, cached=0.075)),
@@ -107,8 +109,24 @@ class UsageRecord:
     thinking_tokens: int | None = None
     cached_tokens: int | None = None
     audio_seconds: float | None = None
-    cost_usd: float | None = None
-    price: dict[str, float] | None = None
+
+    @property
+    def cost_usd(self) -> float | None:
+        """Estimated cost at current list prices; None when the call can't be priced.
+
+        Priced by the concrete ``model_version`` when the table knows it, else
+        by the configured ``model``.
+        """
+        model = self.model_version if self.model_version in _GEMINI_PRICES else self.model
+        return estimate_cost(
+            self.service,
+            model,
+            input_tokens=self.input_tokens,
+            output_tokens=self.output_tokens,
+            thinking_tokens=self.thinking_tokens,
+            cached_tokens=self.cached_tokens,
+            audio_seconds=self.audio_seconds,
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -122,7 +140,6 @@ class UsageRecord:
         service, model = _as_str(data.get("service")), _as_str(data.get("model"))
         if not (time and stage and service and model):
             return None
-        price = data.get("price")
         return cls(
             time=time,
             stage=stage,
@@ -135,8 +152,6 @@ class UsageRecord:
             thinking_tokens=_as_int(data.get("thinking_tokens")),
             cached_tokens=_as_int(data.get("cached_tokens")),
             audio_seconds=_as_float(data.get("audio_seconds")),
-            cost_usd=_as_float(data.get("cost_usd")),
-            price=_as_price_dict(price),
         )
 
 
@@ -189,33 +204,32 @@ def estimate_cost(
     cached_tokens: int | None = None,
     audio_seconds: float | None = None,
     on: date | None = None,
-) -> tuple[float | None, Price | None]:
-    """Estimated USD cost of one call, and the price used. Pure.
+) -> float | None:
+    """Estimated USD cost of one call at the list price on ``on`` (today). Pure.
 
     Gemini's input count already includes cached tokens, which bill at the
     cache rate; thinking tokens bill at the output rate. Local services cost
-    0. An unknown service or model returns ``(None, None)`` rather than a guess.
+    0. An unknown service or model returns None rather than a guess.
     """
     if service in LOCAL_SERVICES:
-        return 0.0, Price()
+        return 0.0
     if service in ("elevenlabs", "assemblyai", "soniox"):
         audio_price = _audio_price(service, model)
         if audio_price is None or audio_seconds is None:
-            return None, None
-        return audio_seconds / 3600 * audio_price.per_audio_hour, audio_price
+            return None
+        return audio_seconds / 3600 * audio_price.per_audio_hour
     if service != "gemini":
-        return None, None
+        return None
 
     tokens_in = input_tokens or 0
     price = _gemini_price(model, on or date.today(), tokens_in)
     if price is None:
-        return None, None
+        return None
     cached = min(cached_tokens or 0, tokens_in)
     billed_output = (output_tokens or 0) + (thinking_tokens or 0)
-    cost = (
+    return (
         (tokens_in - cached) * price.input + cached * price.cached + billed_output * price.output
     ) / 1_000_000
-    return cost, price
 
 
 def _audio_price(service: str, model: str) -> Price | None:
@@ -255,23 +269,8 @@ def new_record(
     audio_seconds: float | None = None,
     now: datetime | None = None,
 ) -> UsageRecord:
-    """Build a record stamped with ``now`` and costed at that day's list price.
-
-    The price is looked up by the concrete ``model_version`` when the table
-    knows it, else by the configured ``model``.
-    """
+    """Build a record of one call, stamped with ``now``."""
     when = now or datetime.now()
-    priced_model = model_version if model_version in _GEMINI_PRICES else model
-    cost, price = estimate_cost(
-        service,
-        priced_model,
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        thinking_tokens=thinking_tokens,
-        cached_tokens=cached_tokens,
-        audio_seconds=audio_seconds,
-        on=when.date(),
-    )
     return UsageRecord(
         time=when.isoformat(timespec="seconds"),
         stage=stage,
@@ -284,13 +283,7 @@ def new_record(
         thinking_tokens=thinking_tokens,
         cached_tokens=cached_tokens,
         audio_seconds=audio_seconds,
-        cost_usd=round(cost, 6) if cost is not None else None,
-        price=_price_dict(price) if price is not None else None,
     )
-
-
-def _price_dict(price: Price) -> dict[str, float]:
-    return {k: v for k, v in asdict(price).items() if v}
 
 
 # ── reporting hooks ───────────────────────────────────────────────────────────
@@ -388,10 +381,11 @@ def summarize_usage(records: Iterable[UsageRecord]) -> UsageTotals | None:
     items = list(records)
     if not items:
         return None
+    costs = [r.cost_usd for r in items]
     return UsageTotals(
-        cost_usd=sum(r.cost_usd for r in items if r.cost_usd is not None),
+        cost_usd=sum(c for c in costs if c is not None),
         calls=len(items),
-        unknown_cost_calls=sum(1 for r in items if r.cost_usd is None),
+        unknown_cost_calls=costs.count(None),
         input_tokens=sum(r.input_tokens or 0 for r in items),
         output_tokens=sum(r.output_tokens or 0 for r in items),
         thinking_tokens=sum(r.thinking_tokens or 0 for r in items),
@@ -474,9 +468,3 @@ def _as_float(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return float(value)
-
-
-def _as_price_dict(value: object) -> dict[str, float] | None:
-    if not isinstance(value, Mapping):
-        return None
-    return {str(k): float(v) for k, v in value.items() if _as_float(v) is not None}

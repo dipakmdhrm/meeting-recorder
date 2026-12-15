@@ -2,10 +2,10 @@
 Client-side proxy to the daemon's Engine (the window process talks through this).
 
 Wraps the ``io.github.dipakmdhrm.MeetingRecorder.Engine`` D-Bus interface: the
-window issues commands as method calls and receives state as ``SnapshotChanged``
-(and Error/Output/OpenUseExisting/PresentWindow) signals. Command calls are
-fire-and-forget (async); the few that need a value (snapshot, job folder,
-summarize) are synchronous.
+window issues commands with ``call(method, *args)`` (fire-and-forget) or
+``call_value`` (synchronous, for the few methods that return a value), and
+receives state as ``SnapshotChanged`` (and Error/Output/OpenUseExisting/
+PresentWindow) signals.
 
 GTK-free itself (``Gio``/``GLib`` only); it is constructed by ``window_app.py``
 and handed to ``MainWindow``. Not unit-tested — it needs a live bus and the
@@ -19,8 +19,7 @@ from collections.abc import Callable
 
 from gi.repository import Gio, GLib
 
-from ..core.daemon_watch import should_exit_on_owner_change
-from ..daemon.dbus_service import ENGINE_IFACE, ENGINE_NAME, ENGINE_PATH
+from ..core.engine_api import ENGINE_IFACE, ENGINE_NAME, ENGINE_PATH, METHODS
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +57,8 @@ class EngineProxy:
         # A window must never outlive its daemon: watch the Engine bus name and
         # exit if the daemon that spawned us quits or crashes, so a hidden
         # (kept-in-memory) window can't linger and double up on the next daemon's
-        # PresentWindow broadcast. See core/daemon_watch.py.
+        # PresentWindow broadcast. Only a name seen owned and then lost counts,
+        # so a startup race before the daemon owns it can't close the window.
         self._daemon_seen = False
         self._watch_id = Gio.bus_watch_name_on_connection(
             self._conn,
@@ -76,7 +76,7 @@ class EngineProxy:
         self._daemon_seen = True
 
     def _on_daemon_vanished(self, _conn, _name) -> None:
-        if should_exit_on_owner_change(self._daemon_seen, has_owner=False):
+        if self._daemon_seen:
             logger.info("Daemon gone — window exiting to avoid orphaning")
             self._on_daemon_gone()
 
@@ -105,118 +105,52 @@ class EngineProxy:
                 listener.on_install_finished(key, ok, message)
 
     # ------------------------------------------------------------------
-    # Command calls
+    # Method calls (names and signatures from core/engine_api.METHODS)
     # ------------------------------------------------------------------
 
-    def _call(self, method: str, body=None) -> None:
+    @staticmethod
+    def _body(method: str, args: tuple):
+        in_sig = METHODS[method][0]
+        return GLib.Variant(f"({in_sig})", args) if in_sig else None
+
+    def call(self, method: str, *args) -> None:
+        """Fire-and-forget call of an Engine method."""
         self._conn.call(
             ENGINE_NAME,
             ENGINE_PATH,
             ENGINE_IFACE,
             method,
-            body,
+            self._body(method, args),
             None,
             Gio.DBusCallFlags.NONE,
             -1,
             None,
-            None,  # fire-and-forget
+            None,
         )
 
-    def _call_sync(self, method: str, body=None, reply_type: str = "(s)"):
+    def call_value(self, method: str, *args) -> str:
+        """Synchronous call of an Engine method that returns a string ("" on failure)."""
         try:
             result = self._conn.call_sync(
                 ENGINE_NAME,
                 ENGINE_PATH,
                 ENGINE_IFACE,
                 method,
-                body,
-                GLib.VariantType.new(reply_type),
+                self._body(method, args),
+                GLib.VariantType.new(f"({METHODS[method][1]})"),
                 Gio.DBusCallFlags.NONE,
                 -1,
                 None,
             )
-            return result.unpack()
         except GLib.Error as exc:
             logger.error("Engine.%s failed: %s", method, exc)
-            return None
+            return ""
+        return result.unpack()[0]
 
-    # --- recording lifecycle ---
-    def start_recording(self, mode: str) -> None:
-        self._call("StartRecording", GLib.Variant("(s)", (mode,)))
-
-    def set_title(self, title: str) -> None:
-        self._call("SetTitle", GLib.Variant("(s)", (title,)))
-
-    def pause(self) -> None:
-        self._call("Pause")
-
-    def resume(self) -> None:
-        self._call("Resume")
-
-    def stop(self) -> None:
-        self._call("Stop")
-
-    def cancel_countdown(self) -> None:
-        self._call("CancelCountdown")
-
-    def cancel_save(self) -> None:
-        self._call("CancelSave")
-
-    def cancel(self) -> None:
-        self._call("Cancel")
-
-    # --- jobs ---
-    def import_existing(self, audio: str, transcript: str, notes: str, label: str) -> None:
-        self._call("ImportExisting", GLib.Variant("(ssss)", (audio, transcript, notes, label)))
-
-    def summarize_meeting(self, audio: str, transcript: str, notes: str, label: str) -> str:
-        res = self._call_sync(
-            "SummarizeMeeting", GLib.Variant("(ssss)", (audio, transcript, notes, label))
-        )
-        return res[0] if res else ""
-
-    def cancel_job(self, job_id: int) -> None:
-        self._call("CancelJob", GLib.Variant("(i)", (job_id,)))
-
-    def retry_job(self, job_id: int) -> None:
-        self._call("RetryJob", GLib.Variant("(i)", (job_id,)))
-
-    def dismiss_job(self, job_id: int) -> None:
-        self._call("DismissJob", GLib.Variant("(i)", (job_id,)))
-
-    def job_folder(self, job_id: int) -> str:
-        res = self._call_sync("JobFolder", GLib.Variant("(i)", (job_id,)))
-        return res[0] if res else ""
-
-    def output_folder(self) -> str:
-        res = self._call_sync("OutputFolder")
-        return res[0] if res else ""
-
-    # --- model/engine installs (run in the daemon) ---
+    # --- install signal listeners (the Settings Models page, while open) ---
     def add_install_listener(self, listener) -> None:
         self._install_listeners.append(listener)
 
     def remove_install_listener(self, listener) -> None:
         if listener in self._install_listeners:
             self._install_listeners.remove(listener)
-
-    def start_install(self, spec_json: str) -> None:
-        self._call("StartInstall", GLib.Variant("(s)", (spec_json,)))
-
-    def get_installs(self) -> str:
-        res = self._call_sync("GetInstalls")
-        return res[0] if res else "[]"
-
-    # --- misc ---
-    def reload_config(self) -> None:
-        self._call("ReloadConfig")
-
-    def open_window(self) -> None:
-        self._call("OpenWindow")
-
-    def get_snapshot(self) -> str:
-        res = self._call_sync("GetSnapshot")
-        return res[0] if res else ""
-
-    def quit(self) -> None:
-        self._call("Quit")
