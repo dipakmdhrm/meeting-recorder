@@ -22,11 +22,11 @@ from __future__ import annotations
 
 import json
 import logging
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
 from ..core.run_mode import PROCESS_FLAG
+from .child_io import ChildHandle, emit, failure_message, spawn_child
 
 logger = logging.getLogger(__name__)
 
@@ -36,19 +36,13 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def _emit(prefix: str, text: str) -> None:
-    # One protocol line; collapse newlines so it stays single-line.
-    sys.stdout.write(f"{prefix}:{text.replace(chr(10), ' ')}\n")
-    sys.stdout.flush()
-
-
 def _emit_usage(records: list) -> None:
     """Send the job's usage totals to the daemon, if any calls were recorded."""
     from ..processing.usage import summarize_usage
 
     totals = summarize_usage(records)
     if totals is not None:
-        _emit("USAGE", json.dumps(totals.to_dict()))
+        emit("USAGE", json.dumps(totals.to_dict()))
 
 
 def run_processor_child(argv: list[str]) -> int:
@@ -62,7 +56,7 @@ def run_processor_child(argv: list[str]) -> int:
         i = argv.index(PROCESS_FLAG)
         audio, transcript, notes = argv[i + 1 : i + 4]
     except (ValueError, IndexError):
-        _emit("ERROR", "processor: missing audio/transcript/notes arguments")
+        emit("ERROR", "processor: missing audio/transcript/notes arguments")
         return 2
 
     cfg = settings.load()
@@ -71,7 +65,7 @@ def run_processor_child(argv: list[str]) -> int:
         audio_path=Path(audio),
         transcript_path=Path(transcript),
         notes_path=Path(notes),
-        on_status=lambda msg: _emit("STATUS", msg),
+        on_status=lambda msg: emit("STATUS", msg),
     )
     try:
         pipeline.run()
@@ -79,13 +73,13 @@ def run_processor_child(argv: list[str]) -> int:
         logger.exception("Processor job failed")
         # Calls that succeeded before the failure were still billed.
         _emit_usage(pipeline.usage_records)
-        _emit("ERROR", str(exc))
+        emit("ERROR", str(exc))
         return 1
 
     _emit_usage(pipeline.usage_records)
 
     a, t, n = pipeline.output_paths
-    _emit(
+    emit(
         "RESULT", json.dumps([str(a) if a else None, str(t) if t else None, str(n) if n else None])
     )
     return 0
@@ -96,26 +90,11 @@ def run_processor_child(argv: list[str]) -> int:
 # ---------------------------------------------------------------------------
 
 
-class ProcessorHandle:
-    """A running processor child; ``cancel()`` kills it."""
-
-    def __init__(self, proc) -> None:
-        self._proc = proc
-        self.cancelled = False
-
-    def cancel(self) -> None:
-        self.cancelled = True
-        try:
-            self._proc.force_exit()
-        except Exception:  # already exited
-            pass
-
-
 class ProcessorLauncher:
     """Spawns `--process` children and streams their protocol back as callbacks.
 
-    All callbacks fire on the daemon's GLib main loop (async pipe reads), so the
-    engine mutates job state on the main thread as before.
+    All callbacks fire on the daemon's GLib main loop, so the engine mutates
+    job state on the main thread.
     """
 
     def launch(
@@ -128,74 +107,34 @@ class ProcessorLauncher:
         on_done: Callable[[list], None],
         on_error: Callable[[str], None],
         on_usage: Callable[[dict], None] | None = None,
-    ) -> ProcessorHandle:
-        from gi.repository import Gio, GLib
-
-        from .child_io import capture_stderr, stderr_tail
-
-        # STDERR_PIPE too: a provider's underlying tool (whisper-cli, ffmpeg) can
-        # fail on stderr, so capture it to surface the real reason on failure.
-        proc = Gio.Subprocess.new(
-            [sys.executable, "-m", "meeting_recorder", PROCESS_FLAG, audio, transcript, notes],
-            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
-        )
-        handle = ProcessorHandle(proc)
-        data_in = Gio.DataInputStream.new(proc.get_stdout_pipe())
-        stderr_lines = capture_stderr(proc)
+    ) -> ChildHandle:
         state: dict = {"paths": None, "error": None}
 
-        def read_next() -> None:
-            data_in.read_line_async(GLib.PRIORITY_DEFAULT, None, on_line)
-
-        def on_line(stream, res) -> None:
-            try:
-                line, _ = stream.read_line_finish_utf8(res)
-            except GLib.Error:
-                line = None
-            if line is None:  # EOF
-                proc.wait_async(None, on_exit)
-                return
-            _handle(line)
-            read_next()
-
-        def _handle(line: str) -> None:
-            if line.startswith("STATUS:"):
-                on_status(line[len("STATUS:") :])
-            elif line.startswith("RESULT:"):
+        def on_message(prefix: str, payload: str) -> None:
+            if prefix == "STATUS":
+                on_status(payload)
+            elif prefix == "RESULT":
                 try:
-                    state["paths"] = json.loads(line[len("RESULT:") :])
+                    state["paths"] = json.loads(payload)
                 except ValueError:
                     state["error"] = "processor returned malformed result"
-            elif line.startswith("USAGE:"):
+            elif prefix == "USAGE":
                 try:
-                    totals = json.loads(line[len("USAGE:") :])
+                    totals = json.loads(payload)
                 except ValueError:
                     return
                 if on_usage is not None and isinstance(totals, dict):
                     on_usage(totals)
-            elif line.startswith("ERROR:"):
-                state["error"] = line[len("ERROR:") :]
+            elif prefix == "ERROR":
+                state["error"] = payload
 
-        def _fail(message: str) -> None:
-            if stderr_lines:
-                logger.warning("Processor stderr: %s", " | ".join(stderr_lines))
-                tail = stderr_tail(stderr_lines)
-                message = f"{message} — {tail}" if message else tail
-            on_error(message)
-
-        def on_exit(p, res) -> None:
-            try:
-                p.wait_finish(res)  # reap
-            except GLib.Error:
-                pass
-            if handle.cancelled:
-                return  # engine already handled the cancel
-            if state["error"] is not None:
-                _fail(state["error"])
-            elif state["paths"] is not None:
+        def on_exit(stderr_lines: list[str]) -> None:
+            if state["error"] is None and state["paths"] is not None:
                 on_done(state["paths"])
-            else:
-                _fail("processing exited without a result")
+                return
+            message = state["error"] or "processing exited without a result"
+            on_error(failure_message(message, stderr_lines, "Processor"))
 
-        read_next()
-        return handle
+        return spawn_child(
+            [PROCESS_FLAG, audio, transcript, notes], on_message=on_message, on_exit=on_exit
+        )

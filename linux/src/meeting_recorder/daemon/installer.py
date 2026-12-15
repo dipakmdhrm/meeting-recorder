@@ -17,12 +17,12 @@ Anything else on stdout is ignored. Cancellation is not offered for installs.
 from __future__ import annotations
 
 import logging
-import sys
 from collections.abc import Callable
 
 from ..core import install_spec as ispec
 from ..core.install_spec import InstallSpec
 from ..core.run_mode import INSTALL_FLAG
+from .child_io import ChildHandle, emit, failure_message, spawn_child
 
 logger = logging.getLogger(__name__)
 
@@ -30,11 +30,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Child side
 # ---------------------------------------------------------------------------
-
-
-def _emit(prefix: str, text: str) -> None:
-    sys.stdout.write(f"{prefix}:{text.replace(chr(10), ' ')}\n")
-    sys.stdout.flush()
 
 
 def _require(ok: bool, what: str) -> None:
@@ -96,27 +91,22 @@ def run_install_child(argv: list[str]) -> int:
         i = argv.index(INSTALL_FLAG)
         spec = ispec.spec_from_json(argv[i + 1])
     except (ValueError, IndexError):
-        _emit("ERROR", "installer: missing or invalid spec argument")
+        emit("ERROR", "installer: missing or invalid spec argument")
         return 2
 
     try:
-        _run_install(spec, on_status=lambda msg: _emit("STATUS", msg))
+        _run_install(spec, on_status=lambda msg: emit("STATUS", msg))
     except Exception as exc:  # noqa: BLE001 — report any failure to the daemon
         logger.exception("Install job failed")
-        _emit("ERROR", str(exc))
+        emit("ERROR", str(exc))
         return 1
-    _emit("RESULT", "ok")
+    emit("RESULT", "ok")
     return 0
 
 
 # ---------------------------------------------------------------------------
 # Daemon side
 # ---------------------------------------------------------------------------
-
-
-class InstallHandle:
-    def __init__(self, proc) -> None:
-        self._proc = proc
 
 
 class InstallLauncher:
@@ -128,55 +118,22 @@ class InstallLauncher:
         *,
         on_status: Callable[[str], None],
         on_finished: Callable[[bool, str], None],
-    ) -> InstallHandle:
-        from gi.repository import Gio, GLib
-
-        from .child_io import capture_stderr, stderr_tail
-
-        # Capture stderr too: the installers run their commands via subprocess
-        # inheriting fd 2, so pip/cmake/sudo error output lands on the child's
-        # stderr. Piping it lets us log the real reason and surface a tail of it
-        # in the failure message (e.g. "externally-managed-environment").
-        proc = Gio.Subprocess.new(
-            [sys.executable, "-m", "meeting_recorder", INSTALL_FLAG, spec_json],
-            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
-        )
-        handle = InstallHandle(proc)
-        out_in = Gio.DataInputStream.new(proc.get_stdout_pipe())
-        stderr_lines = capture_stderr(proc)
+    ) -> ChildHandle:
         state: dict = {"ok": False, "message": ""}
 
-        def read_out() -> None:
-            out_in.read_line_async(GLib.PRIORITY_DEFAULT, None, on_out_line)
-
-        def on_out_line(stream, res) -> None:
-            try:
-                line, _ = stream.read_line_finish_utf8(res)
-            except GLib.Error:
-                line = None
-            if line is None:
-                proc.wait_async(None, on_exit)
-                return
-            if line.startswith("STATUS:"):
-                on_status(line[len("STATUS:") :])
-            elif line.startswith("RESULT:"):
+        def on_message(prefix: str, payload: str) -> None:
+            if prefix == "STATUS":
+                on_status(payload)
+            elif prefix == "RESULT":
                 state["ok"] = True
-            elif line.startswith("ERROR:"):
+            elif prefix == "ERROR":
                 state["ok"] = False
-                state["message"] = line[len("ERROR:") :]
-            read_out()
+                state["message"] = payload
 
-        def on_exit(p, res) -> None:
-            try:
-                p.wait_finish(res)
-            except GLib.Error:
-                pass
-            message = state["message"]
-            if not state["ok"] and stderr_lines:
-                logger.warning("Install stderr: %s", " | ".join(stderr_lines))
-                tail = stderr_tail(stderr_lines)
-                message = f"{message} — {tail}" if message else tail
-            on_finished(state["ok"], message)
+        def on_exit(stderr_lines: list[str]) -> None:
+            if state["ok"]:
+                on_finished(True, state["message"])
+                return
+            on_finished(False, failure_message(state["message"], stderr_lines, "Install"))
 
-        read_out()
-        return handle
+        return spawn_child([INSTALL_FLAG, spec_json], on_message=on_message, on_exit=on_exit)
