@@ -9,22 +9,25 @@ produces, so transcript.md looks the same whichever service wrote it.
 
 from __future__ import annotations
 
-import json
 import logging
 import time
-import urllib.error
 import urllib.request
 import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from ...core.retry import retry_on_transient
 from ..usage import OnUsage, new_record, report_usage
+from ._http import audio_mime_type, encode_multipart, send
+from .diarized import Turn, format_turns
+
+# Re-exported: callers and tests import the encoder from here.
+__all__ = ["ElevenLabsProvider", "encode_multipart", "format_scribe_transcript"]
 
 logger = logging.getLogger(__name__)
 
 _URL = "https://api.elevenlabs.io/v1/speech-to-text"
+_SERVICE = "ElevenLabs"
 
 # Request options: Scribe v3 with speaker diarization, speaker-name inference,
 # sound tags such as (laughter) kept, and word timestamps for turn times.
@@ -36,41 +39,6 @@ _FORM_FIELDS = {
     "timestamps_granularity": "word",
 }
 
-_MIME_TYPES = {
-    ".mp3": "audio/mpeg",
-    ".m4a": "audio/mp4",
-    ".mp4": "audio/mp4",
-    ".wav": "audio/wav",
-    ".ogg": "audio/ogg",
-    ".opus": "audio/opus",
-    ".flac": "audio/flac",
-    ".webm": "audio/webm",
-    ".aac": "audio/aac",
-}
-
-
-def encode_multipart(
-    fields: Mapping[str, str],
-    filename: str,
-    content: bytes,
-    content_type: str,
-    boundary: str,
-) -> bytes:
-    """Encode form ``fields`` plus one ``file`` part as multipart/form-data. Pure."""
-    parts: list[bytes] = []
-    for name, value in fields.items():
-        parts.append(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n'
-            f"{value}\r\n".encode()
-        )
-    parts.append(
-        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
-        f"Content-Type: {content_type}\r\n\r\n".encode()
-    )
-    parts.append(content)
-    parts.append(f"\r\n--{boundary}--\r\n".encode())
-    return b"".join(parts)
-
 
 def format_scribe_transcript(response: Mapping[str, Any]) -> str:
     """Convert a Scribe response into ``[HH:MM:SS] **Name:** text`` turns. Pure.
@@ -81,44 +49,17 @@ def format_scribe_transcript(response: Mapping[str, Any]) -> str:
     inline, and items without a speaker join the current turn. A response with
     no word list (no diarization) falls back to its plain ``text``.
     """
-    words = response.get("words") or []
-    names = response.get("speaker_names") or {}
-    labels: dict[str, str] = {}
-    turns: list[tuple[str, float, list[str]]] = []
-
-    def label_for(speaker: str) -> str:
-        if speaker not in labels:
-            name = names.get(speaker)
-            unnamed = sum(1 for s in labels if not names.get(s))
-            labels[speaker] = name if name else f"Person {unnamed + 1}"
-        return labels[speaker]
-
-    for word in words:
-        if word.get("type") == "spacing":
-            continue
-        text = str(word.get("text") or "").strip()
-        if not text:
-            continue
-        speaker = word.get("speaker_id")
-        if speaker is None and turns:
-            turns[-1][2].append(text)
-            continue
-        label = label_for(str(speaker)) if speaker is not None else "Unknown"
-        if turns and turns[-1][0] == label:
-            turns[-1][2].append(text)
-            continue
-        turns.append((label, float(word.get("start") or 0.0), [text]))
-
-    if not turns:
-        return str(response.get("text") or "").strip()
-    return "\n".join(
-        f"[{_timestamp(start)}] **{label}:** {' '.join(texts)}" for label, start, texts in turns
-    )
-
-
-def _timestamp(seconds: float) -> str:
-    total = int(seconds)
-    return f"{total // 3600:02d}:{total % 3600 // 60:02d}:{total % 60:02d}"
+    turns = [
+        Turn(
+            start_seconds=float(word.get("start") or 0.0),
+            speaker=None if word.get("speaker_id") is None else str(word.get("speaker_id")),
+            text=str(word.get("text") or ""),
+        )
+        for word in response.get("words") or []
+        if word.get("type") != "spacing"
+    ]
+    transcript = format_turns(turns, response.get("speaker_names") or {})
+    return transcript or str(response.get("text") or "").strip()
 
 
 def _audio_seconds(response: Mapping[str, Any]) -> float | None:
@@ -126,17 +67,6 @@ def _audio_seconds(response: Mapping[str, Any]) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return float(value)
-
-
-def _error_detail(exc: urllib.error.HTTPError) -> str:
-    """Extract ElevenLabs' error message (``detail`` as text or {message}), if any."""
-    try:
-        detail = json.loads(exc.read()).get("detail")
-    except Exception:
-        detail = None
-    if isinstance(detail, dict):
-        detail = detail.get("message") or detail.get("status")
-    return str(detail) if detail else f"HTTP {exc.code}"
 
 
 class ElevenLabsProvider:
@@ -169,44 +99,25 @@ class ElevenLabsProvider:
             on_status("Transcribing with ElevenLabs Scribe…")
 
         boundary = self._boundary()
-        body = encode_multipart(
-            _FORM_FIELDS,
-            audio_path.name,
-            audio_path.read_bytes(),
-            _MIME_TYPES.get(audio_path.suffix.lower(), "application/octet-stream"),
-            boundary,
-        )
-        req = urllib.request.Request(
+        data = send(
+            self._http_open,
             _URL,
-            data=body,
+            service=_SERVICE,
+            method="POST",
             headers={
                 "xi-api-key": self._api_key,
                 "Content-Type": f"multipart/form-data; boundary={boundary}",
             },
-            method="POST",
+            data=encode_multipart(
+                _FORM_FIELDS,
+                audio_path.name,
+                audio_path.read_bytes(),
+                audio_mime_type(audio_path),
+                boundary,
+            ),
+            timeout=self._timeout,
+            retry_sleep=self._retry_sleep,
         )
-
-        def _do_request() -> Any:
-            with self._http_open(req, timeout=self._timeout) as resp:
-                return json.loads(resp.read())
-
-        try:
-            data = retry_on_transient(
-                _do_request,
-                description="ElevenLabs transcription",
-                sleep_fn=self._retry_sleep,
-            )
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(f"ElevenLabs error: {_error_detail(exc)}") from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(
-                "Cannot reach ElevenLabs. Check your internet connection and try again."
-            ) from exc
-        except TimeoutError:
-            raise RuntimeError(
-                f"ElevenLabs did not respond within {self._timeout // 60} minutes. "
-                "Try again, or raise the processing timeout in Settings."
-            ) from None
 
         if not isinstance(data, dict):
             raise RuntimeError("ElevenLabs returned an invalid response format.")
