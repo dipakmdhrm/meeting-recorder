@@ -10,7 +10,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from ..config.defaults import DEFAULT_GEMINI_MODEL, DEFAULT_GEMINI_THINKING_LEVEL
+from ..config.defaults import (
+    DEFAULT_ASSEMBLYAI_MODEL,
+    DEFAULT_GEMINI_MODEL,
+    DEFAULT_GEMINI_THINKING_LEVEL,
+)
 from .usage import OnUsage
 
 
@@ -53,6 +57,25 @@ def create_transcription_provider(
 
         return ElevenLabsProvider(
             api_key=config["elevenlabs_api_key"],
+            timeout_minutes=config.get("llm_request_timeout_minutes", 5),
+            on_usage=on_usage,
+        )
+
+    if service == "assemblyai":
+        from .providers.assemblyai import AssemblyAIProvider
+
+        return AssemblyAIProvider(
+            api_key=config["assemblyai_api_key"],
+            model=config.get("assemblyai_model", DEFAULT_ASSEMBLYAI_MODEL),
+            timeout_minutes=config.get("llm_request_timeout_minutes", 5),
+            on_usage=on_usage,
+        )
+
+    if service == "soniox":
+        from .providers.soniox import SonioxProvider
+
+        return SonioxProvider(
+            api_key=config["soniox_api_key"],
             timeout_minutes=config.get("llm_request_timeout_minutes", 5),
             on_usage=on_usage,
         )

@@ -98,3 +98,17 @@ class TestLoadMigratesModels:
 
         assert cfg["gemini_transcription_model"] == DEFAULT_GEMINI_MODEL
         assert cfg["gemini_summarization_model"] == DEFAULT_GEMINI_MODEL
+
+
+class TestAssemblyAIModel:
+    def test_clean_install_gets_stt_3_7(self, config_in_tmp):
+        assert settings.load()["assemblyai_model"] == "assemblyai-stt-3-7"
+
+    def test_listed_model_is_kept(self, config_in_tmp):
+        config_in_tmp.write_text(json.dumps({"assemblyai_model": "universal-2"}))
+        assert settings.load()["assemblyai_model"] == "universal-2"
+
+    @pytest.mark.parametrize("value", ["nano", "", None, 3])
+    def test_unknown_model_falls_back(self, config_in_tmp, value):
+        config_in_tmp.write_text(json.dumps({"assemblyai_model": value}))
+        assert settings.load()["assemblyai_model"] == "assemblyai-stt-3-7"

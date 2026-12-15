@@ -1,9 +1,12 @@
 """Tests for the pure API-key pre-flight and warning helpers."""
 
+import pytest
+
 from meeting_recorder.config.settings import (
     api_key_error,
     elevenlabs_key_warning,
     gemini_key_warning,
+    missing_transcription_key_warning,
 )
 
 VALID_KEY = "AIza" + "x" * 35
@@ -102,3 +105,37 @@ class TestApiKeyError:
     def test_elevenlabs_key_not_required_for_other_services(self):
         cfg = {"transcription_service": "gemini", "gemini_api_key": VALID_KEY}
         assert api_key_error(cfg) is None
+
+
+class TestAssemblyAIAndSonioxKeys:
+    @pytest.mark.parametrize(
+        "service, field, name",
+        [
+            ("assemblyai", "assemblyai_api_key", "AssemblyAI"),
+            ("soniox", "soniox_api_key", "Soniox"),
+        ],
+    )
+    def test_missing_key_blocks_recording(self, service, field, name):
+        cfg = {
+            "transcription_service": service,
+            "summarization_service": "gemini",
+            "gemini_api_key": VALID_KEY,
+            field: "",
+        }
+        assert api_key_error(cfg) == f"{name} API key is not configured. Please open Settings."
+        assert name in (missing_transcription_key_warning(cfg) or "")
+
+    @pytest.mark.parametrize(
+        "service, field", [("assemblyai", "assemblyai_api_key"), ("soniox", "soniox_api_key")]
+    )
+    def test_present_key_passes(self, service, field):
+        cfg = {
+            "transcription_service": service,
+            "summarization_service": "ollama",
+            field: "anything",
+        }
+        assert api_key_error(cfg) is None
+        assert missing_transcription_key_warning(cfg) is None
+
+    def test_warning_only_for_these_services(self):
+        assert missing_transcription_key_warning({"transcription_service": "gemini"}) is None

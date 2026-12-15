@@ -298,3 +298,25 @@ class TestReportUsage:
         with_stage(seen.append, "title")(_gemini(stage="summarization"))
         assert seen[0].stage == "title"
         assert with_stage(None, "title") is None
+
+
+class TestCloudTranscriptionPricing:
+    @pytest.mark.parametrize(
+        "model, per_hour", [("assemblyai-stt-3-7", 0.23), ("universal-2", 0.17)]
+    )
+    def test_assemblyai_per_hour_with_speaker_labels(self, model, per_hour):
+        cost, _ = estimate_cost("assemblyai", model, audio_seconds=3600)
+        assert cost == pytest.approx(per_hour)
+
+    def test_assemblyai_unknown_model_is_unpriced(self):
+        assert estimate_cost("assemblyai", "nano", audio_seconds=3600) == (None, None)
+
+    def test_soniox_per_hour(self):
+        cost, _ = estimate_cost("soniox", "stt-async-v6", audio_seconds=1800)
+        assert cost == pytest.approx(0.05)
+
+    def test_speaker_names_stage_label(self):
+        record = new_record(
+            "speaker_names", "gemini", "gemini-3.8-flash", input_tokens=100, now=NOW
+        )
+        assert "Speaker names  Gemini" in usage_breakdown_lines([record])[0]
