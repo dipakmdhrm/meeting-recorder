@@ -307,12 +307,12 @@ Note: transcription prompts apply to Gemini only — the local Whisper and whisp
 
 ### AI Usage and Cost
 
-Every successful AI call made for a meeting is recorded in its folder's `usage.json`: transcription, notes, and the auto-generated or AI title. Each record has the time, stage, service and model, the thinking level, and either the input, output, thinking and cached token counts (Gemini, Ollama) or the audio length (ElevenLabs), plus the estimated cost and the price it was costed at.
+Every successful AI call made for a meeting is recorded in its folder's `usage.json`: transcription, notes, and the auto-generated or AI title. Each record has the time, stage, service and model, the thinking level, and either the input, output, thinking and cached token counts (Gemini, Ollama) or the audio length (ElevenLabs).
 
 - **Library:** each meeting's row shows its total, e.g. `1h 2m  ·  $0.34 est.`. The info button next to it lists every call with its tokens and cost.
 - **Recorder tab:** a finished job shows what that job cost, e.g. `Done  ·  $0.04 est.`. A failed job shows what it spent before failing.
 
-Costs are estimates at paid-tier list prices (Gemini per token, with thinking tokens billed as output; ElevenLabs Scribe at $0.20 per hour of audio). The APIs don't say whether a key is on a free tier, so free-tier usage is shown at the paid price even though it costs nothing. Local engines (Whisper, whisper.cpp, Ollama) are recorded at $0. Meetings processed before this version have no usage data and look as before.
+Costs are estimates at paid-tier list prices (Gemini per token, with thinking tokens billed as output; ElevenLabs Scribe at $0.20 per hour of audio). The APIs don't say whether a key is on a free tier, so free-tier usage is shown at the paid price even though it costs nothing. Local engines (Whisper, whisper.cpp, Ollama) are recorded at $0. Costs are worked out from the current price list each time they are shown, so when a price changes, the costs of past meetings change with it. Meetings processed before usage tracking have no usage data and look as before.
 
 ### Noise Reduction (Optional)
 
