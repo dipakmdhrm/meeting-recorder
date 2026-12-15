@@ -9,7 +9,16 @@ GTK-bound code.
 from __future__ import annotations
 
 # Models-tab sections in display order. The last section has no trailing separator.
-MODEL_SECTION_ORDER = ["gemini", "elevenlabs", "whisper", "wcpp", "ollama", "gpu"]
+MODEL_SECTION_ORDER = [
+    "gemini",
+    "elevenlabs",
+    "assemblyai",
+    "soniox",
+    "whisper",
+    "wcpp",
+    "ollama",
+    "gpu",
+]
 
 
 def compute_section_visibility(ts: str, ss: str) -> dict[str, bool]:
@@ -18,13 +27,16 @@ def compute_section_visibility(ts: str, ss: str) -> dict[str, bool]:
     services.
 
     Returns a dict keyed by section name
-    (``gemini``/``elevenlabs``/``whisper``/``wcpp``/``ollama``/``gpu``) plus ``<name>_sep`` for
+    (``gemini``/``elevenlabs``/``assemblyai``/``soniox``/``whisper``/``wcpp``/``ollama``/``gpu``)
+    plus ``<name>_sep`` for
     each non-final section. A separator is visible only when its section is
     visible AND some later section is also visible.
     """
     sections = {
         "gemini": ts == "gemini" or ss == "gemini",
         "elevenlabs": ts == "elevenlabs",
+        "assemblyai": ts == "assemblyai",
+        "soniox": ts == "soniox",
         "whisper": ts == "whisper",
         "wcpp": ts == "whisper_cpp",
         "ollama": ts == "ollama" or ss == "ollama",

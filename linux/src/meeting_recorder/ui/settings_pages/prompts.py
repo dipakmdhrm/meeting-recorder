@@ -47,8 +47,8 @@ class PromptsPage:
                 key="transcription",
                 label="Transcription prompt",
                 note=(
-                    "Transcription prompts apply to Gemini only. ElevenLabs Scribe and "
-                    "Whisper do not use prompts."
+                    "Transcription prompts apply to Gemini only. ElevenLabs Scribe, "
+                    "AssemblyAI, Soniox and Whisper do not use prompts."
                 ),
                 height=160,
             )
