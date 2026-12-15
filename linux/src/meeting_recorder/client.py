@@ -15,13 +15,10 @@ import time
 
 from gi.repository import Gio, GLib
 
-from .config.defaults import APP_ID
+from .core.engine_api import ENGINE_IFACE, ENGINE_NAME, ENGINE_PATH
 
 logger = logging.getLogger(__name__)
 
-ENGINE_NAME = APP_ID
-ENGINE_PATH = "/" + APP_ID.replace(".", "/")
-ENGINE_IFACE = APP_ID + ".Engine"
 
 _DBUS = "org.freedesktop.DBus"
 _DBUS_PATH = "/org/freedesktop/DBus"

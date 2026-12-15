@@ -68,15 +68,15 @@ class MainWindow(Adw.ApplicationWindow):
         self._snapshot = Snapshot()
 
         self._jobs_panel = JobsPanel(
-            on_cancel=lambda jv: self._engine.cancel_job(jv.job_id),
-            on_retry=lambda jv: self._engine.retry_job(jv.job_id),
+            on_cancel=lambda jv: self._engine.call("CancelJob", jv.job_id),
+            on_retry=lambda jv: self._engine.call("RetryJob", jv.job_id),
             on_open_folder=self._on_open_job_folder,
-            on_dismiss=lambda jv: self._engine.dismiss_job(jv.job_id),
+            on_dismiss=lambda jv: self._engine.call("DismissJob", jv.job_id),
         )
 
         self._build_ui()
         # Paint the current daemon state immediately, then live-update on signals.
-        self.apply_snapshot_json(self._engine.get_snapshot())
+        self.apply_snapshot_json(self._engine.call_value("GetSnapshot"))
         self.connect("close-request", self._on_close_request)
 
     # ------------------------------------------------------------------
@@ -304,26 +304,26 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _start_recording(self) -> None:
         title = self._title_entry.get_text().strip()
-        self._engine.set_title(title)
-        self._engine.start_recording(self._recording_mode)
+        self._engine.call("SetTitle", title)
+        self._engine.call("StartRecording", self._recording_mode)
 
     def on_pause_clicked(self) -> None:
-        self._engine.pause()
+        self._engine.call("Pause")
 
     def on_resume_clicked(self) -> None:
-        self._engine.resume()
+        self._engine.call("Resume")
 
     def on_stop_clicked(self) -> None:
-        self._engine.stop()
+        self._engine.call("Stop")
 
     def on_cancel_countdown_clicked(self) -> None:
-        self._engine.cancel_countdown()
+        self._engine.call("CancelCountdown")
 
     def on_cancel_save_clicked(self) -> None:
-        self._engine.cancel_save()
+        self._engine.call("CancelSave")
 
     def on_cancel_clicked(self) -> None:
-        self._engine.cancel()
+        self._engine.call("Cancel")
 
     # ------------------------------------------------------------------
     # Use Existing / Summarize (GTK selection here, processing in the daemon)
@@ -368,8 +368,12 @@ class MainWindow(Adw.ApplicationWindow):
                 self.show_error(f"Failed to copy audio file: {e}")
                 return
 
-        self._engine.import_existing(
-            str(audio_path), str(transcript_path), str(notes_path), Path(filename).name
+        self._engine.call(
+            "ImportExisting",
+            str(audio_path),
+            str(transcript_path),
+            str(notes_path),
+            Path(filename).name,
         )
 
     def _on_summarize_from_explorer(self, meeting: Meeting) -> None:
@@ -379,8 +383,12 @@ class MainWindow(Adw.ApplicationWindow):
             return
         transcript_path = meeting.path / "transcript.md"
         notes_path = meeting.path / "notes.md"
-        err = self._engine.summarize_meeting(
-            str(audio_path), str(transcript_path), str(notes_path), meeting.time_label
+        err = self._engine.call_value(
+            "SummarizeMeeting",
+            str(audio_path),
+            str(transcript_path),
+            str(notes_path),
+            meeting.time_label,
         )
         if err:
             self.show_error(err)
@@ -498,14 +506,14 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _after_settings_saved(self) -> None:
         # The daemon owns call detection; ask it to reconcile with the new config.
-        self._engine.reload_config()
+        self._engine.call("ReloadConfig")
 
     # ------------------------------------------------------------------
     # Helpers / window lifecycle
     # ------------------------------------------------------------------
 
     def _on_open_folder(self, *_) -> None:
-        folder = self._engine.output_folder() or os.path.expanduser(
+        folder = self._engine.call_value("OutputFolder") or os.path.expanduser(
             settings.load().get("output_folder", "~/meetings")
         )
         try:

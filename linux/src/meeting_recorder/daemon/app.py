@@ -14,7 +14,6 @@ import signal
 from gi.repository import GLib
 
 from ..config import settings
-from ..core import commands
 from ..core.task_runner import TaskRunner
 from ..utils.autostart import migrate_autostart_entry
 from ..utils.logging_setup import setup_logging
@@ -109,26 +108,26 @@ class Daemon:
             logger.info("Tray unavailable: %s", exc)
 
     def _on_tray_command(self, action: str, _job_index) -> None:
+        # Action ids come from ui/tray_model.build_menu_model. "use_existing"
+        # opens the window too; from there the user picks the file.
         eng = self._engine
-        if action == commands.RECORD_HEADPHONES:
-            eng.start_recording("headphones")
-        elif action == commands.RECORD_SPEAKER:
-            eng.start_recording("speaker")
-        elif action == commands.PAUSE:
-            eng.pause()
-        elif action == commands.RESUME:
-            eng.resume()
-        elif action == commands.STOP:
-            eng.stop()
-        elif action == commands.CANCEL_SAVE:
-            eng.cancel_and_save()
-        elif action == commands.CANCEL:
-            eng.cancel_and_discard()
-        elif action in (commands.SHOW_WINDOW, commands.USE_EXISTING):
-            # Both open the window; from there the user records or picks a file.
-            self._service.open_window()
-        elif action == commands.QUIT:
-            self.quit()
+        handlers = {
+            "record_headphones": lambda: eng.start_recording("headphones"),
+            "record_speaker": lambda: eng.start_recording("speaker"),
+            "pause": eng.pause,
+            "resume": eng.resume,
+            "stop": eng.stop,
+            "cancel_save": eng.cancel_and_save,
+            "cancel": eng.cancel_and_discard,
+            "show": self._service.open_window,
+            "use_existing": self._service.open_window,
+            "quit": self.quit,
+        }
+        handler = handlers.get(action)
+        if handler is None:
+            logger.warning("Unknown tray action: %s", action)
+            return
+        handler()
 
     # ------------------------------------------------------------------
     # Engine event fan-out (tray + window)

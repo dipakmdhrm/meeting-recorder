@@ -632,7 +632,7 @@ class ModelsPage:
     def _start_install(self, spec: InstallSpec) -> None:
         """Hand an install to the daemon (runs in a child, survives window close)."""
         if self._engine is not None:
-            self._engine.start_install(spec_to_json(spec))
+            self._engine.call("StartInstall", spec_to_json(spec))
 
     def _grid_for_kind(self, kind: str):
         return {
@@ -686,7 +686,7 @@ class ModelsPage:
         if self._engine is None:
             return
         try:
-            running = json.loads(self._engine.get_installs())
+            running = json.loads(self._engine.call_value("GetInstalls") or "[]")
         except Exception:
             return
         for entry in running:

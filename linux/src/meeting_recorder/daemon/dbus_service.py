@@ -2,7 +2,8 @@
 The D-Bus Engine service: the daemon<->window boundary.
 
 Exposes ``io.github.dipakmdhrm.MeetingRecorder.Engine`` on the session bus.
-Method calls from the window process are routed to the in-daemon ``Engine``;
+Method calls from the window process are routed through the
+``core/engine_api`` handler table to the in-daemon ``Engine``;
 state changes are pushed back as ``SnapshotChanged`` signals (plus ``Error`` /
 ``Output`` / ``OpenUseExisting`` / ``PresentWindow``). Also owns the window
 child via ``WindowSupervisor`` (spawn on ``OpenWindow``, present the existing
@@ -10,8 +11,8 @@ one otherwise).
 
 This module is GTK-free (``Gio``/``GLib`` only) and is not unit-tested — it
 needs a real session bus. The spawn/present decision it delegates to
-``WindowSupervisor`` is unit-tested separately; the pure snapshot payload it
-carries is covered by ``core/wire`` tests.
+``WindowSupervisor``, the interface table and its handlers (``core/engine_api``)
+and the snapshot payload (``core/wire``) are unit-tested separately.
 """
 
 from __future__ import annotations
@@ -21,66 +22,18 @@ import sys
 
 from gi.repository import Gio, GLib
 
-from ..config.defaults import APP_ID
+from ..core.engine_api import (
+    ENGINE_IFACE,
+    ENGINE_NAME,
+    ENGINE_PATH,
+    METHODS,
+    introspection_xml,
+    method_handlers,
+)
 from .engine import Engine
 from .window_supervisor import WindowSupervisor
 
 logger = logging.getLogger(__name__)
-
-ENGINE_NAME = APP_ID
-ENGINE_PATH = "/" + APP_ID.replace(".", "/")
-ENGINE_IFACE = APP_ID + ".Engine"
-
-_ENGINE_XML = f"""
-<node>
-  <interface name="{ENGINE_IFACE}">
-    <method name="StartRecording"><arg name="mode" type="s" direction="in"/></method>
-    <method name="SetTitle"><arg name="title" type="s" direction="in"/></method>
-    <method name="Pause"/>
-    <method name="Resume"/>
-    <method name="Stop"/>
-    <method name="CancelCountdown"/>
-    <method name="CancelSave"/>
-    <method name="Cancel"/>
-    <method name="ImportExisting">
-      <arg name="audio" type="s" direction="in"/>
-      <arg name="transcript" type="s" direction="in"/>
-      <arg name="notes" type="s" direction="in"/>
-      <arg name="label" type="s" direction="in"/>
-    </method>
-    <method name="SummarizeMeeting">
-      <arg name="audio" type="s" direction="in"/>
-      <arg name="transcript" type="s" direction="in"/>
-      <arg name="notes" type="s" direction="in"/>
-      <arg name="label" type="s" direction="in"/>
-      <arg name="error" type="s" direction="out"/>
-    </method>
-    <method name="CancelJob"><arg name="id" type="i" direction="in"/></method>
-    <method name="RetryJob"><arg name="id" type="i" direction="in"/></method>
-    <method name="DismissJob"><arg name="id" type="i" direction="in"/></method>
-    <method name="JobFolder">
-      <arg name="id" type="i" direction="in"/>
-      <arg name="path" type="s" direction="out"/>
-    </method>
-    <method name="OutputFolder"><arg name="path" type="s" direction="out"/></method>
-    <method name="ReloadConfig"/>
-    <method name="OpenWindow"/>
-    <method name="GetSnapshot"><arg name="json" type="s" direction="out"/></method>
-    <method name="StartInstall"><arg name="spec" type="s" direction="in"/></method>
-    <method name="GetInstalls"><arg name="json" type="s" direction="out"/></method>
-    <method name="Quit"/>
-    <signal name="SnapshotChanged"><arg name="json" type="s"/></signal>
-    <signal name="Error"><arg name="msg" type="s"/></signal>
-    <signal name="Output"><arg name="text" type="s"/></signal>
-    <signal name="OpenUseExisting"/>
-    <signal name="PresentWindow"/>
-    <signal name="InstallProgress"><arg name="key" type="s"/><arg name="text" type="s"/></signal>
-    <signal name="InstallFinished">
-      <arg name="key" type="s"/><arg name="ok" type="b"/><arg name="message" type="s"/>
-    </signal>
-  </interface>
-</node>
-"""
 
 
 class EngineService:
@@ -94,8 +47,6 @@ class EngineService:
         install_manager=None,
     ) -> None:
         self._engine = engine
-        self._on_quit = on_quit
-        self._on_reload_config = on_reload_config
         self._install_manager = install_manager
         self._conn: Gio.DBusConnection | None = None
         self._reg_id = 0
@@ -104,6 +55,14 @@ class EngineService:
         self._supervisor = WindowSupervisor(
             spawn_fn=self._spawn_window, present_fn=self._emit_present
         )
+        self._handlers = method_handlers(
+            engine,
+            reload_config=on_reload_config,
+            open_window=self.open_window,
+            start_install=self._start_install,
+            get_installs=self._get_installs,
+            quit=on_quit,
+        )
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -111,7 +70,7 @@ class EngineService:
 
     def start(self) -> None:
         self._conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        node = Gio.DBusNodeInfo.new_for_xml(_ENGINE_XML)
+        node = Gio.DBusNodeInfo.new_for_xml(introspection_xml())
         self._reg_id = self._conn.register_object(
             ENGINE_PATH, node.interfaces[0], self._on_method, None, None
         )
@@ -214,86 +173,36 @@ class EngineService:
     # ------------------------------------------------------------------
 
     def _on_method(self, _conn, _sender, _path, _iface, method, params, invocation):
+        handler = self._handlers.get(method)
+        if handler is None:
+            invocation.return_value(None)
+            return
+        args = params.unpack() if params is not None else ()
+        out_sig = METHODS[method][1]
+        if not out_sig:
+            # Nothing to return: reply first so the caller never waits on the
+            # work (Quit tears the daemon down inside its handler).
+            invocation.return_value(None)
+            self._run(method, handler, args)
+            return
+        result = self._run(method, handler, args)
+        invocation.return_value(GLib.Variant(f"({out_sig})", (result or "",)))
+
+    @staticmethod
+    def _run(method: str, handler, args: tuple):
         try:
-            self._dispatch(method, params, invocation)
+            return handler(*args)
         except Exception:
             logger.exception("Engine method %s failed", method)
-            invocation.return_value(None)
+            return None
 
-    def _dispatch(self, method, params, invocation):
-        eng = self._engine
-        if method == "StartRecording":
-            (mode,) = params.unpack()
-            eng.start_recording(mode)
-            invocation.return_value(None)
-        elif method == "SetTitle":
-            (title,) = params.unpack()
-            eng.set_title(title)
-            invocation.return_value(None)
-        elif method == "Pause":
-            eng.pause()
-            invocation.return_value(None)
-        elif method == "Resume":
-            eng.resume()
-            invocation.return_value(None)
-        elif method == "Stop":
-            eng.stop()
-            invocation.return_value(None)
-        elif method == "CancelCountdown":
-            eng.cancel_countdown()
-            invocation.return_value(None)
-        elif method == "CancelSave":
-            eng.cancel_and_save()
-            invocation.return_value(None)
-        elif method == "Cancel":
-            eng.cancel_and_discard()
-            invocation.return_value(None)
-        elif method == "ImportExisting":
-            audio, transcript, notes, label = params.unpack()
-            eng.import_existing(audio, transcript, notes, label)
-            invocation.return_value(None)
-        elif method == "SummarizeMeeting":
-            audio, transcript, notes, label = params.unpack()
-            err = eng.summarize_meeting(audio, transcript, notes, label) or ""
-            invocation.return_value(GLib.Variant("(s)", (err,)))
-        elif method == "CancelJob":
-            (jid,) = params.unpack()
-            eng.cancel_job(int(jid))
-            invocation.return_value(None)
-        elif method == "RetryJob":
-            (jid,) = params.unpack()
-            eng.retry_job(int(jid))
-            invocation.return_value(None)
-        elif method == "DismissJob":
-            (jid,) = params.unpack()
-            eng.dismiss_job(int(jid))
-            invocation.return_value(None)
-        elif method == "JobFolder":
-            (jid,) = params.unpack()
-            invocation.return_value(GLib.Variant("(s)", (eng.job_folder(int(jid)) or "",)))
-        elif method == "OutputFolder":
-            invocation.return_value(GLib.Variant("(s)", (eng.output_folder(),)))
-        elif method == "ReloadConfig":
-            self._on_reload_config()
-            invocation.return_value(None)
-        elif method == "OpenWindow":
-            self.open_window()
-            invocation.return_value(None)
-        elif method == "GetSnapshot":
-            invocation.return_value(GLib.Variant("(s)", (eng.snapshot_json(),)))
-        elif method == "StartInstall":
-            (spec,) = params.unpack()
-            if self._install_manager is not None:
-                try:
-                    self._install_manager.start(spec)
-                except ValueError as exc:
-                    logger.warning("Rejected install request: %s", exc)
-            invocation.return_value(None)
-        elif method == "GetInstalls":
-            running = self._install_manager.running_json() if self._install_manager else "[]"
-            invocation.return_value(GLib.Variant("(s)", (running,)))
-        elif method == "Quit":
-            invocation.return_value(None)
-            self._on_quit()
-        else:
-            invocation.return_value(None)
+    def _start_install(self, spec: str) -> None:
+        if self._install_manager is None:
+            return
+        try:
+            self._install_manager.start(spec)
+        except ValueError as exc:
+            logger.warning("Rejected install request: %s", exc)
+
+    def _get_installs(self) -> str:
+        return self._install_manager.running_json() if self._install_manager else "[]"
