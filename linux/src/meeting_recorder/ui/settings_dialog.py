@@ -41,10 +41,9 @@ from ..services.system_installer import (
 )
 from ..services.whisper_cpp_service import (
     WhisperCppBuilder,
-    WhisperCppModelDownloader,
     WhisperCppStatusChecker,
 )
-from ..services.whisper_service import WhisperDownloader, WhisperStatusChecker
+from ..services.whisper_service import WhisperStatusChecker
 from ..utils.autostart import update_autostart
 from .settings_pages import GeneralPage, IdComboRow, ModelsPage, PromptsPage
 from .settings_visibility import compute_section_visibility
@@ -61,7 +60,6 @@ class SettingsDialog(Adw.Window):
         *,
         store=settings,
         whisper_checker: WhisperStatusChecker | None = None,
-        whisper_downloader: WhisperDownloader | None = None,
         ollama_client: OllamaClient | None = None,
         ollama_installer: OllamaInstaller | None = None,
         cuda_installer: CudaInstaller | None = None,
@@ -69,7 +67,6 @@ class SettingsDialog(Adw.Window):
         whisper_engine_installer: WhisperEngineInstaller | None = None,
         whisper_cpp_builder: WhisperCppBuilder | None = None,
         whisper_cpp_checker: WhisperCppStatusChecker | None = None,
-        whisper_cpp_downloader: WhisperCppModelDownloader | None = None,
         gpu_vendor: str | None = None,
         dispatcher: Callable = GLib.idle_add,
         on_saved: Callable | None = None,
@@ -98,7 +95,6 @@ class SettingsDialog(Adw.Window):
         self._models_page = ModelsPage(
             cfg,
             whisper_checker=whisper_checker,
-            whisper_downloader=whisper_downloader,
             ollama_client=ollama_client,
             ollama_installer=ollama_installer,
             cuda_installer=cuda_installer,
@@ -106,7 +102,6 @@ class SettingsDialog(Adw.Window):
             whisper_engine_installer=whisper_engine_installer,
             whisper_cpp_builder=whisper_cpp_builder,
             whisper_cpp_checker=whisper_cpp_checker,
-            whisper_cpp_downloader=whisper_cpp_downloader,
             gpu_vendor=gpu_vendor,
             dispatcher=dispatcher,
             engine=engine,

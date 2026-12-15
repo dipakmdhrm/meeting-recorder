@@ -5,14 +5,13 @@ Exposes ``io.github.dipakmdhrm.MeetingRecorder.Engine`` on the session bus.
 Method calls from the window process are routed through the
 ``core/engine_api`` handler table to the in-daemon ``Engine``;
 state changes are pushed back as ``SnapshotChanged`` signals (plus ``Error`` /
-``Output`` / ``OpenUseExisting`` / ``PresentWindow``). Also owns the window
-child via ``WindowSupervisor`` (spawn on ``OpenWindow``, present the existing
-one otherwise).
+``Output`` / ``OpenUseExisting`` / ``PresentWindow``). Also owns the single
+window child: ``OpenWindow`` spawns it, or presents the one already running.
 
 This module is GTK-free (``Gio``/``GLib`` only) and is not unit-tested — it
-needs a real session bus. The spawn/present decision it delegates to
-``WindowSupervisor``, the interface table and its handlers (``core/engine_api``)
-and the snapshot payload (``core/wire``) are unit-tested separately.
+needs a real session bus. The interface table and its handlers
+(``core/engine_api``) and the snapshot payload (``core/wire``) are unit-tested
+separately.
 """
 
 from __future__ import annotations
@@ -31,7 +30,6 @@ from ..core.engine_api import (
     method_handlers,
 )
 from .engine import Engine
-from .window_supervisor import WindowSupervisor
 
 logger = logging.getLogger(__name__)
 
@@ -52,9 +50,6 @@ class EngineService:
         self._reg_id = 0
         self._owner_id = 0
         self._window_proc: Gio.Subprocess | None = None
-        self._supervisor = WindowSupervisor(
-            spawn_fn=self._spawn_window, present_fn=self._emit_present
-        )
         self._handlers = method_handlers(
             engine,
             reload_config=on_reload_config,
@@ -125,7 +120,11 @@ class EngineService:
     # ------------------------------------------------------------------
 
     def open_window(self) -> None:
-        self._supervisor.open()
+        """Spawn the window, or present it if one is already running."""
+        if self._window_proc is not None:
+            self._emit_present()
+            return
+        self._spawn_window()
 
     def _spawn_window(self) -> None:
         # fork+exec a fresh interpreter — NEVER a bare fork (the daemon has
@@ -141,7 +140,6 @@ class EngineService:
         except GLib.Error as exc:
             logger.error("Failed to spawn window: %s", exc)
             self._window_proc = None
-            self._supervisor.on_child_exit()
 
     def _on_window_exit(self, proc, result) -> None:
         try:
@@ -150,7 +148,6 @@ class EngineService:
             pass
         if proc is self._window_proc:
             self._window_proc = None
-        self._supervisor.on_child_exit()
 
     def shutdown_window(self) -> None:
         """Terminate the window child, if any, before the daemon exits.

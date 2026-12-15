@@ -49,11 +49,10 @@ from ...services.system_installer import (
 )
 from ...services.whisper_cpp_service import (
     WhisperCppBuilder,
-    WhisperCppModelDownloader,
     WhisperCppStatusChecker,
     detect_gpu_backend,
 )
-from ...services.whisper_service import WhisperDownloader, WhisperStatusChecker
+from ...services.whisper_service import WhisperStatusChecker
 from ...utils.gtk_compat import remove_all_children
 from ..model_row_grid import ModelRowGrid
 from ..settings_visibility import compute_section_visibility
@@ -83,7 +82,6 @@ class ModelsPage:
         cfg: dict,
         *,
         whisper_checker: WhisperStatusChecker | None = None,
-        whisper_downloader: WhisperDownloader | None = None,
         ollama_client: OllamaClient | None = None,
         ollama_installer: OllamaInstaller | None = None,
         cuda_installer: CudaInstaller | None = None,
@@ -91,7 +89,6 @@ class ModelsPage:
         whisper_engine_installer: WhisperEngineInstaller | None = None,
         whisper_cpp_builder: WhisperCppBuilder | None = None,
         whisper_cpp_checker: WhisperCppStatusChecker | None = None,
-        whisper_cpp_downloader: WhisperCppModelDownloader | None = None,
         gpu_vendor: str | None = None,
         dispatcher: Callable = GLib.idle_add,
         engine=None,
@@ -107,7 +104,6 @@ class ModelsPage:
         # checkers below stay here (read-only filesystem/HTTP probes).
         self._engine = engine
         self._whisper_checker = whisper_checker or WhisperStatusChecker()
-        self._whisper_dl = whisper_downloader or WhisperDownloader()
         self._ollama = ollama_client or OllamaClient()
         self._ollama_inst = ollama_installer or OllamaInstaller()
         self._cuda_inst = cuda_installer or CudaInstaller()
@@ -117,7 +113,6 @@ class ModelsPage:
         self._whisper_eng_inst = whisper_engine_installer or WhisperEngineInstaller()
         self._wcpp_builder = whisper_cpp_builder or WhisperCppBuilder()
         self._wcpp_checker = whisper_cpp_checker or WhisperCppStatusChecker()
-        self._wcpp_dl = whisper_cpp_downloader or WhisperCppModelDownloader()
         self._gpu_vendor = gpu_vendor if gpu_vendor is not None else detect_gpu_vendor()
 
         # --- widget references populated during build ---

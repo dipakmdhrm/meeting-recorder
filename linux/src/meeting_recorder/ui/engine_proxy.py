@@ -19,7 +19,6 @@ from collections.abc import Callable
 
 from gi.repository import Gio, GLib
 
-from ..core.daemon_watch import should_exit_on_owner_change
 from ..core.engine_api import ENGINE_IFACE, ENGINE_NAME, ENGINE_PATH, METHODS
 
 logger = logging.getLogger(__name__)
@@ -58,7 +57,8 @@ class EngineProxy:
         # A window must never outlive its daemon: watch the Engine bus name and
         # exit if the daemon that spawned us quits or crashes, so a hidden
         # (kept-in-memory) window can't linger and double up on the next daemon's
-        # PresentWindow broadcast. See core/daemon_watch.py.
+        # PresentWindow broadcast. Only a name seen owned and then lost counts,
+        # so a startup race before the daemon owns it can't close the window.
         self._daemon_seen = False
         self._watch_id = Gio.bus_watch_name_on_connection(
             self._conn,
@@ -76,7 +76,7 @@ class EngineProxy:
         self._daemon_seen = True
 
     def _on_daemon_vanished(self, _conn, _name) -> None:
-        if should_exit_on_owner_change(self._daemon_seen, has_owner=False):
+        if self._daemon_seen:
             logger.info("Daemon gone — window exiting to avoid orphaning")
             self._on_daemon_gone()
 
