@@ -5,44 +5,44 @@ Origin: Meeting Recorder
 Label: Meeting Recorder
 Suite: stable
 Codename: stable
-Date: Tue, 15 Dec 2026 04:08:39 UTC
+Date: Tue, 15 Dec 2026 04:16:44 UTC
 Architectures: amd64 arm64
 Components: main
 Description: Meeting Recorder APT repository
 MD5Sum:
- 2c363cb799f94b785af73873ed5e97cd 823 main/binary-amd64/Packages
- 073ce5d009c792b86aaad507393e7948 534 main/binary-amd64/Packages.gz
+ 082dc239906b4ab9e40124f8c23146c6 823 main/binary-amd64/Packages
+ a363b95cc0c7753d78fc22f33732dd35 532 main/binary-amd64/Packages.gz
  17d185771c71cb5d97cc0e53538eb589 130 main/binary-amd64/Release
- 2c363cb799f94b785af73873ed5e97cd 823 main/binary-arm64/Packages
- 073ce5d009c792b86aaad507393e7948 534 main/binary-arm64/Packages.gz
+ 082dc239906b4ab9e40124f8c23146c6 823 main/binary-arm64/Packages
+ a363b95cc0c7753d78fc22f33732dd35 532 main/binary-arm64/Packages.gz
  f6ec9ac683f5bfd22513003b99ad879d 130 main/binary-arm64/Release
 SHA1:
- c75c0e927247f81712feaa9a3f89cea9b30b2894 823 main/binary-amd64/Packages
- 5ed457860e7358c17bd50b67eda86ceeca8ff181 534 main/binary-amd64/Packages.gz
+ 96cc93ed242679836fed53badc5da2e3fac537dc 823 main/binary-amd64/Packages
+ a60d2295d40b7deafd7f5b3118a10dae24258f8b 532 main/binary-amd64/Packages.gz
  6d96455003a8d856ac1ed26320b011ccbb3e3102 130 main/binary-amd64/Release
- c75c0e927247f81712feaa9a3f89cea9b30b2894 823 main/binary-arm64/Packages
- 5ed457860e7358c17bd50b67eda86ceeca8ff181 534 main/binary-arm64/Packages.gz
+ 96cc93ed242679836fed53badc5da2e3fac537dc 823 main/binary-arm64/Packages
+ a60d2295d40b7deafd7f5b3118a10dae24258f8b 532 main/binary-arm64/Packages.gz
  b788cfecc5647cc5674ea0be2c092ef7aac9c1f1 130 main/binary-arm64/Release
 SHA256:
- f66f3db32e3a94edb5cf2491077e329bb8107d6725c747e508b440cfac58ec25 823 main/binary-amd64/Packages
- ff2b75327bc04f3bf4bfbf924636f147baea25bd95943674ef88d80fdce6c79d 534 main/binary-amd64/Packages.gz
+ 112f2681ce7f0c9265bc88114ad4b5f24d32c1f572b158b1e2f8c08062a7252c 823 main/binary-amd64/Packages
+ 25eca0e8a3e8c5348422d43025c62cb47bbe08ec782e78161b70458f9e11d34c 532 main/binary-amd64/Packages.gz
  cb47744016fef55a364c52a4cbab776a3fcc31238d729cc091ba4aa1ed558c29 130 main/binary-amd64/Release
- f66f3db32e3a94edb5cf2491077e329bb8107d6725c747e508b440cfac58ec25 823 main/binary-arm64/Packages
- ff2b75327bc04f3bf4bfbf924636f147baea25bd95943674ef88d80fdce6c79d 534 main/binary-arm64/Packages.gz
+ 112f2681ce7f0c9265bc88114ad4b5f24d32c1f572b158b1e2f8c08062a7252c 823 main/binary-arm64/Packages
+ 25eca0e8a3e8c5348422d43025c62cb47bbe08ec782e78161b70458f9e11d34c 532 main/binary-arm64/Packages.gz
  33bed45baa993b3c53cae5c6913ef5c9eb7f49801ae12922eb4113d3b821169a 130 main/binary-arm64/Release
 -----BEGIN PGP SIGNATURE-----
 
-iQIzBAEBCgAdFiEEHfjTLFriB1Wucq4B6cV3Y7Q498QFAmsgvUcACgkQ6cV3Y7Q4
-98RNAQ//f6f8U+Nhhm6nEABjEpOYqrJS2RLvqmNOymhxlqQxdM5BvKF5St0ngx4a
-pDCx2p4jmdCeo11J+vjL07YsBoiI/f90MbBOyH1e3WSmyOVg+Nj0pL/FBZCYbl9B
-Jq6KiIKtgYVNMQ4fToYXvFWB/XWSHKb91Q1CzIx0N3Dv4LGMBKI7oBi54nVV1jZt
-sqbt3ju10jgtkmxFp6S8FjpBQPTcB7mU/jUSuPx29sF/E3WhjAbhmVFg+9McKcwD
-UerEruRS2i3FSDh45jFRDBs8vJomkFuTqOdZ26KN1VLMtpWrVMrGFCXejSU3yEl9
-LLydFWue4KgZr0QYmX2YmpQ9t9HcisoZ+pM71YonVMhzfaMcPG+CeyoLRFCUA1Qo
-7RgOoab3knU01QG2jwFXrCcPZCnG5teANA38B3H818WCRdn+PHZ/O9qsjie6dGYp
-5dssDgMOjiSEoW6nP07xSmaWwgQVDO2ZqvOTIBe9j4OoD9QHOoJdLotfpMmEzrFg
-9WINjFqq7X4D8TnAienzL3zCK0Uc/moVXrkbsVqyZz1Myb+J4KAQrDe7EmR2z7JJ
-GWKoblKue/Akwd4q1iH+ParNDpuxPi7qbV6y6t4j0/bEG3ettmBypc2NSs12Izj/
-vhzgsLv9oLcjqqdlajQAOYeegLjYbQXig92qtVkmaDJ0zMIFIzs=
-=Pg7I
+iQIzBAEBCgAdFiEEHfjTLFriB1Wucq4B6cV3Y7Q498QFAmsgvywACgkQ6cV3Y7Q4
+98RbIhAArUshB3Bb/5jWWTKgf1iAi3g8v53+Fc/TgXuFM17WKEdgAern0HrGgXyY
+HKRjixktq5qzAvPCTHemlLz06lW4n+WFgMG6P5FPVklyIaE+jhXPuMpEoxy80J/g
+iKLfXQWhGgGwQjgSK1f1Km9e/8RaMfRaaUTMWTKatAo1AgSDrc0iuUWZdrQaHyqN
+qqSfj76ebo1hodLePLBe59EuyCUscFURmNGbQNEctNlrsVrjFYpSGCu+I2bvNis6
+Q6ca5mg1asAzcTiQxk2oiil28M9aWbH2YiDe+1OTm7Rg/oU6BorkZxRLKUY3awG4
+0c4smlCnmmz3TwdqABsJlMUpg1goa8RbSySE7RJgplP0PGAIJPEtJQRnlCOmt9wN
+CvIYNS5gO2P/9BeMrwik5I223Yeuo4GCZP1uzXWD/mj8CgGWevd9nWmF3wPWyA9G
+TU/fCSk7F1Oe/aJH+lC/4UUXMaFGpZgNqOAxnpfiDJnHaV/cjdhwKYMcu3AF25OH
+JxUyKYZekmlWznb7y8KTniYOLT+GdwD7x32YzYCEVpwSeD6vhi01Kgxt7W0TKu7C
+7/dwHuyPV9DsnkWpSqN4fglJKJ9TT5h8ExJpvZrfFzpybAzH9dLOZV/1XJ+rkmrA
+AS0UsmN3R5GM4ZDxYu16MTZoBJN3YVYjA37UygzBEkI0nB+cm94=
+=gdna
 -----END PGP SIGNATURE-----
