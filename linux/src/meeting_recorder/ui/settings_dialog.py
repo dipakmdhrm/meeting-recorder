@@ -31,6 +31,7 @@ from gi.repository import Adw, GLib, Gtk
 
 from meeting_recorder.config import settings
 
+from ..core.task_runner import TaskRunner
 from ..services.ollama_service import OllamaClient
 from ..services.system_installer import (
     CudaInstaller,
@@ -73,6 +74,7 @@ class SettingsDialog(Adw.Window):
         dispatcher: Callable = GLib.idle_add,
         on_saved: Callable | None = None,
         engine=None,
+        runner: TaskRunner | None = None,
     ) -> None:
         super().__init__(title="Settings", transient_for=parent, modal=True)
         self.set_default_size(620, 680)
@@ -108,6 +110,7 @@ class SettingsDialog(Adw.Window):
             gpu_vendor=gpu_vendor,
             dispatcher=dispatcher,
             engine=engine,
+            runner=runner,
         )
         self._prompts_page = PromptsPage(cfg)
         self._pages = (self._general_page, self._models_page, self._prompts_page)

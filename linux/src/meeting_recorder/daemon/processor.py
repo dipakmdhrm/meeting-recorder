@@ -16,6 +16,11 @@ Protocol (child → daemon, one line each on stdout):
                      have moved them); success
   ``ERROR:<text>``   failure
 Anything else on stdout is ignored. Cancellation = the daemon kills the child.
+
+``--process --title <meeting dir>`` is the Library's AI-title button: the window
+spawns it directly, it titles and renames one existing meeting, and replies
+``RESULT:{"path": ..., "title": ...}`` or ``ERROR:``. It keeps the Gemini SDK out
+of the window process just as the job mode keeps it out of the daemon.
 """
 
 from __future__ import annotations
@@ -25,7 +30,7 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
-from ..core.run_mode import PROCESS_FLAG
+from ..core.run_mode import PROCESS_FLAG, TITLE_FLAG
 from .child_io import ChildHandle, emit, failure_message, spawn_child
 
 logger = logging.getLogger(__name__)
@@ -52,6 +57,8 @@ def run_processor_child(argv: list[str]) -> int:
     from ..utils.logging_setup import setup_logging
 
     setup_logging(role="process")
+    if TITLE_FLAG in argv:
+        return _run_title(argv)
     try:
         i = argv.index(PROCESS_FLAG)
         audio, transcript, notes = argv[i + 1 : i + 4]
@@ -82,6 +89,42 @@ def run_processor_child(argv: list[str]) -> int:
     emit(
         "RESULT", json.dumps([str(a) if a else None, str(t) if t else None, str(n) if n else None])
     )
+    return 0
+
+
+def _run_title(argv: list[str]) -> int:
+    """``--process --title <meeting dir>``: AI-title an existing meeting.
+
+    Replies ``RESULT:{"path": <renamed dir>, "title": <title>}`` or ``ERROR:``.
+    """
+    from ..config import settings
+    from ..processing.title import apply_title, generate_title, summarization_key_error
+    from ..processing.usage import append_usage, with_stage
+
+    try:
+        meeting_dir = Path(argv[argv.index(TITLE_FLAG) + 1])
+    except IndexError:
+        emit("ERROR", "processor: missing meeting folder argument")
+        return 2
+    try:
+        notes_path = meeting_dir / "notes.md"
+        if not notes_path.exists():
+            raise RuntimeError("notes.md not found")
+        cfg = settings.load()
+        key_error = summarization_key_error(cfg)
+        if key_error:
+            raise RuntimeError(key_error)
+        # Usage is appended to the folder before it is renamed.
+        on_usage = with_stage(lambda record: append_usage(meeting_dir, record), "title")
+        title = generate_title(cfg, notes_path.read_text(encoding="utf-8"), on_usage)
+        if not title:
+            raise RuntimeError("LLM returned empty title")
+        new_path = apply_title(meeting_dir, title)
+    except Exception as exc:  # noqa: BLE001 — report any failure to the window
+        logger.exception("Title generation failed")
+        emit("ERROR", str(exc))
+        return 1
+    emit("RESULT", json.dumps({"path": str(new_path), "title": title}))
     return 0
 
 

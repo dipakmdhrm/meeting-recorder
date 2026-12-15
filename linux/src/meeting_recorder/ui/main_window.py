@@ -28,6 +28,7 @@ from meeting_recorder.utils.filename import output_paths
 from meeting_recorder.utils.meeting_scanner import Meeting, find_audio_file
 
 from ..core.errors import error_presentation
+from ..core.task_runner import TaskRunner
 from ..core.window_close import CLOSE_HIDE, resolve_close_action
 from ..core.wire import Snapshot, snapshot_from_json
 from ..utils.gtk_compat import remove_all_children
@@ -56,7 +57,7 @@ def _icon_label_button(icon_name: str, label: str) -> Gtk.Button:
 
 
 class MainWindow(Adw.ApplicationWindow):
-    def __init__(self, engine, **kwargs) -> None:
+    def __init__(self, engine, runner: TaskRunner, **kwargs) -> None:
         super().__init__(title="Meeting Recorder", **kwargs)
         self.set_default_size(1100, 760)
         self.set_resizable(True)
@@ -64,6 +65,7 @@ class MainWindow(Adw.ApplicationWindow):
         # The daemon-side engine, reached over D-Bus. This window only renders
         # its snapshots and forwards commands.
         self._engine = engine
+        self._runner = runner
         self._recording_mode: str = "headphones"
         self._snapshot = Snapshot()
 
@@ -162,7 +164,9 @@ class MainWindow(Adw.ApplicationWindow):
         )
 
         # View 2: Meeting Explorer
-        self._explorer = MeetingExplorer(on_summarize=self._on_summarize_from_explorer)
+        self._explorer = MeetingExplorer(
+            self._runner, on_summarize=self._on_summarize_from_explorer
+        )
         self._stack.add_titled_with_icon(
             self._explorer, "explorer", "Library", "view-list-symbolic"
         )
@@ -449,7 +453,10 @@ class MainWindow(Adw.ApplicationWindow):
         from .settings_dialog import SettingsDialog
 
         dialog = SettingsDialog(
-            parent=self, on_saved=self._after_settings_saved, engine=self._engine
+            parent=self,
+            on_saved=self._after_settings_saved,
+            engine=self._engine,
+            runner=self._runner,
         )
         dialog.present()
 

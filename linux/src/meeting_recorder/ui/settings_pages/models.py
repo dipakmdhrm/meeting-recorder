@@ -11,7 +11,6 @@ production, a synchronous callable in tests).
 from __future__ import annotations
 
 import json
-import threading
 from collections.abc import Callable
 
 import gi
@@ -39,6 +38,7 @@ from meeting_recorder.config.defaults import (
 
 from ...core import install_spec as ispec
 from ...core.install_spec import InstallSpec, spec_to_json
+from ...core.task_runner import TaskRunner
 from ...services.ollama_service import OllamaClient
 from ...services.system_installer import (
     CudaInstaller,
@@ -95,10 +95,12 @@ class ModelsPage:
         gpu_vendor: str | None = None,
         dispatcher: Callable = GLib.idle_add,
         engine=None,
+        runner: TaskRunner | None = None,
     ) -> None:
         # --- injected dependencies (real defaults for production) ---
         self._cfg = cfg
         self._dispatch = dispatcher
+        self._runner = runner or TaskRunner()
         # The daemon proxy. Installs/downloads are started on it and run in a
         # daemon-spawned child process, so they survive this window closing and
         # never load the heavy faster-whisper stack into the daemon. The status
@@ -560,9 +562,9 @@ class ModelsPage:
     # ------------------------------------------------------------------
 
     def refresh_local_model_statuses(self) -> None:
-        threading.Thread(target=self._check_whisper_statuses, daemon=True).start()
-        threading.Thread(target=self._check_whisper_cpp_statuses, daemon=True).start()
-        threading.Thread(target=self._check_ollama_statuses, daemon=True).start()
+        self._runner.submit(self._check_whisper_statuses, description="whisper status")
+        self._runner.submit(self._check_whisper_cpp_statuses, description="whisper.cpp status")
+        self._runner.submit(self._check_ollama_statuses, description="ollama status")
 
     def _check_whisper_statuses(self) -> None:
         if self._whisper_grid is None:  # engine not installed yet

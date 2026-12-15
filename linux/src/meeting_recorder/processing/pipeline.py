@@ -140,34 +140,15 @@ class Pipeline:
             self._on_status("Generating title…")
 
         try:
-            from datetime import datetime
+            from .title import apply_title, generate_title
 
-            from ..config.defaults import TITLE_PROMPT
-            from ..utils.meeting_scanner import rename_meeting_path, write_metadata
-            from .summarization import create_summarization_provider
-
-            provider = create_summarization_provider(
-                {
-                    **self._config,
-                    "summarization_prompt": self._config.get("title_prompt") or TITLE_PROMPT,
-                },
-                on_usage=with_stage(self._record_usage, "title"),
+            title = generate_title(
+                self._config, notes, on_usage=with_stage(self._record_usage, "title")
             )
-            title = provider.summarize(notes)
-            title = title.strip().strip('"').strip("'").strip()
-
             if not title:
                 return
 
-            write_metadata(
-                meeting_dir,
-                {
-                    "title": title,
-                    "generated_at": datetime.now().isoformat(),
-                },
-            )
-
-            new_path = rename_meeting_path(meeting_dir, title)
+            new_path = apply_title(meeting_dir, title)
             logger.info("Auto-titled meeting: %s -> %s", meeting_dir.name, new_path.name)
 
             self._audio_path = new_path / self._audio_path.name
