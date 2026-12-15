@@ -46,7 +46,10 @@ class PromptsPage:
             self._build_prompt_section(
                 key="transcription",
                 label="Transcription prompt",
-                note="Transcription prompts apply to Gemini only. Whisper does not use prompts.",
+                note=(
+                    "Transcription prompts apply to Gemini only. ElevenLabs Scribe, "
+                    "AssemblyAI, Soniox and Whisper do not use prompts."
+                ),
                 height=160,
             )
         )

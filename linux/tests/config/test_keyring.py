@@ -219,3 +219,95 @@ class TestLockedKeyringSafety:
         settings.save({"gemini_api_key": "AIzaReal"}, keyring=store)
         settings.save({"gemini_api_key": ""}, keyring=store)
         assert store.get() is None
+
+
+class TestMultipleSecrets:
+    def test_gemini_entry_keeps_original_attributes(self):
+        # Keys stored by earlier versions must still be found after upgrading.
+        collection = FakeCollection()
+        store = KeyringStore(secretstorage_module=FakeSecretStorage(collection=collection))
+        store.set("AIzaReal")
+        assert collection.items[0].attrs == {
+            "application": "meeting-recorder",
+            "purpose": "gemini-api-key",
+        }
+
+    def test_both_keys_stored_as_separate_entries(self, config_in_tmp):
+        collection = FakeCollection()
+        store = KeyringStore(secretstorage_module=FakeSecretStorage(collection=collection))
+        settings.save(
+            {"gemini_api_key": "AIzaReal", "elevenlabs_api_key": "sk_real"}, keyring=store
+        )
+
+        on_disk = json.loads((config_in_tmp / "config.json").read_text())
+        assert on_disk["gemini_api_key"] == settings.KEYRING_SENTINEL
+        assert on_disk["elevenlabs_api_key"] == settings.KEYRING_SENTINEL
+        assert sorted(i.attrs["purpose"] for i in collection.items) == [
+            "elevenlabs-api-key",
+            "gemini-api-key",
+        ]
+
+        cfg = settings.load(keyring=store)
+        assert cfg["gemini_api_key"] == "AIzaReal"
+        assert cfg["elevenlabs_api_key"] == "sk_real"
+
+    def test_clearing_one_key_keeps_the_other(self, config_in_tmp):
+        store = _store()
+        settings.save(
+            {"gemini_api_key": "AIzaReal", "elevenlabs_api_key": "sk_real"}, keyring=store
+        )
+        settings.save({"gemini_api_key": "AIzaReal", "elevenlabs_api_key": ""}, keyring=store)
+
+        cfg = settings.load(keyring=store)
+        assert cfg["gemini_api_key"] == "AIzaReal"
+        assert cfg["elevenlabs_api_key"] == ""
+
+    def test_migration_moves_both_plaintext_keys(self, config_in_tmp):
+        legacy = {"gemini_api_key": "AIzaLegacy", "elevenlabs_api_key": "sk_legacy"}
+        (config_in_tmp / "config.json").write_text(json.dumps(legacy))
+        store = _store()
+
+        assert settings.migrate_key_to_keyring(keyring=store) is True
+
+        on_disk = json.loads((config_in_tmp / "config.json").read_text())
+        assert on_disk["gemini_api_key"] == settings.KEYRING_SENTINEL
+        assert on_disk["elevenlabs_api_key"] == settings.KEYRING_SENTINEL
+        cfg = settings.load(keyring=store)
+        assert (cfg["gemini_api_key"], cfg["elevenlabs_api_key"]) == ("AIzaLegacy", "sk_legacy")
+
+    def test_unreachable_keyring_keeps_elevenlabs_sentinel(self, config_in_tmp):
+        working = _store()
+        settings.save({"elevenlabs_api_key": "sk_real"}, keyring=working)
+
+        broken = _store(fail=True)
+        cfg = settings.load(keyring=broken)
+        assert cfg["elevenlabs_api_key"] == ""
+        settings.save(cfg, keyring=broken)
+
+        on_disk = json.loads((config_in_tmp / "config.json").read_text())
+        assert on_disk["elevenlabs_api_key"] == settings.KEYRING_SENTINEL
+        assert settings.load(keyring=working)["elevenlabs_api_key"] == "sk_real"
+
+    def test_plaintext_fallback_without_keyring(self, config_in_tmp):
+        store = KeyringStore(secretstorage_module=None)
+        settings.save({"elevenlabs_api_key": "sk_real"}, keyring=store)
+
+        on_disk = json.loads((config_in_tmp / "config.json").read_text())
+        assert on_disk["elevenlabs_api_key"] == "sk_real"
+        assert settings.load(keyring=store)["elevenlabs_api_key"] == "sk_real"
+
+
+def test_assemblyai_and_soniox_keys_are_separate_entries(config_in_tmp):
+    collection = FakeCollection()
+    store = KeyringStore(secretstorage_module=FakeSecretStorage(collection=collection))
+    settings.save({"assemblyai_api_key": "aai", "soniox_api_key": "sx"}, keyring=store)
+
+    on_disk = json.loads((config_in_tmp / "config.json").read_text())
+    assert on_disk["assemblyai_api_key"] == settings.KEYRING_SENTINEL
+    assert on_disk["soniox_api_key"] == settings.KEYRING_SENTINEL
+    assert {i.attrs["purpose"] for i in collection.items} == {
+        "assemblyai-api-key",
+        "soniox-api-key",
+    }
+    cfg = settings.load(keyring=store)
+    assert (cfg["assemblyai_api_key"], cfg["soniox_api_key"]) == ("aai", "sx")

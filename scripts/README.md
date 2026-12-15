@@ -18,13 +18,13 @@ VENV=/opt/meeting-recorder/venv/bin/python   # the app's venv
 
 # Full pipeline: transcription + summarization
 $VENV scripts/test-full-gemini.py --audio /path/audio.mp3 \
-    --transcription-model gemini-pro-latest --summarization-model gemini-flash-latest
+    --transcription-model gemini-4-carbon --summarization-model gemini-3.8-flash
 
 # Transcription only
-$VENV scripts/test-transcription-gemini.py --audio /path/audio.mp3 --model gemini-pro-latest
+$VENV scripts/test-transcription-gemini.py --audio /path/audio.mp3 --model gemini-4-carbon
 
 # Summarization only, from an existing transcript
-$VENV scripts/test-summarization-gemini.py --transcript /path/transcript.md --model gemini-flash-latest
+$VENV scripts/test-summarization-gemini.py --transcript /path/transcript.md --model gemini-3.8-flash
 ```
 
 All model flags are **optional**. When omitted, the model falls back to your
@@ -33,8 +33,16 @@ All model flags are **optional**. When omitted, the model falls back to your
 keyring-stored API key are loaded the same way the app loads them.
 
 Valid model names are the ones listed in the app's Settings → the `GEMINI_MODELS` list in
-`linux/src/meeting_recorder/config/defaults.py` (e.g. `gemini-pro-latest`,
-`gemini-flash-latest`, `gemini-3.1-pro-preview`, `gemini-2.5-pro`, …).
+`linux/src/meeting_recorder/config/defaults.py` (`gemini-3.8-flash`, `gemini-4-carbon`,
+`gemini-4-neon`, `gemini-4-hydrogen`, `gemini-3.1-pro-preview`). Any other model ID the API
+accepts works too, since the flag is passed straight through.
+
+### Thinking level
+
+Every script also takes `--thinking-level {minimal,low,medium,high}`. It forces that thinking
+level on every Gemini request, overriding the app's own setting, so you can compare models at a
+fixed level. Without the flag, the app's configured transcription and summarization thinking
+levels are used.
 
 ## Output
 
@@ -43,6 +51,16 @@ Each run creates `tmp/test-<YYYYMMDD-HHMMSS>/` at the repo root containing:
 - `transcript.md` and/or `notes.md` — the generated output
 - `run-info.txt` — models used, per-run elapsed time, and whether each prompt was your
   custom text or the built-in default (handy for side-by-side model comparisons)
+
+`run-info.txt` and the console output also get one `call_N` line per Gemini SDK call
+(upload and generate), recording:
+
+- elapsed seconds, and the error if the call failed (so transient-error retries are visible)
+- `model_version`: the concrete model that served the request
+- `input_tokens`, `output_tokens`, `thinking_tokens`, `cached_tokens` and `total_tokens`
+
+Python logging is enabled at INFO level, so the provider's own token-usage and retry warnings
+are printed as well.
 
 The `tmp/` directory is git-ignored.
 

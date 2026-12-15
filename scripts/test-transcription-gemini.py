@@ -6,7 +6,7 @@ Reuses the app's ``create_transcription_provider`` so the result matches the app
 transcription stage. The model defaults to your config.json when --model is omitted.
 Output lands in <repo>/tmp/test-<timestamp>/transcript.md.
 
-    scripts/test-transcription-gemini.py --audio /path/audio.mp3 --model gemini-pro-latest
+    scripts/test-transcription-gemini.py --audio /path/audio.mp3 --model gemini-4-carbon
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 
 from _gemini_test_common import (
+    call_summary,
+    enable_diagnostics,
     load_gemini_config,
     make_run_dir,
     prompt_source,
@@ -32,12 +34,19 @@ def main() -> None:
         default=None,
         help="Gemini transcription model (default: config's gemini_transcription_model).",
     )
+    parser.add_argument(
+        "--thinking-level",
+        choices=["minimal", "low", "medium", "high"],
+        default=None,
+        help="Force a thinking level on every Gemini request (default: the app's settings).",
+    )
     args = parser.parse_args()
 
     if not args.audio.exists():
         parser.error(f"audio file not found: {args.audio}")
 
     config = load_gemini_config({"gemini_transcription_model": args.model})
+    enable_diagnostics(args.thinking_level)
 
     from meeting_recorder.processing.transcription import create_transcription_provider
 
@@ -63,11 +72,15 @@ def main() -> None:
             "audio": args.audio.resolve(),
             "transcription_model": config["gemini_transcription_model"],
             "transcription_prompt": prompt_source(config, "transcription_prompt"),
+            "thinking_level": args.thinking_level or "model default",
             "elapsed_seconds": f"{elapsed:.1f}",
+            **call_summary(),
         },
     )
 
     print(f"\nDone in {elapsed:.1f}s.")
+    for label, line in call_summary().items():
+        print(f"  {label}: {line}")
     print(f"  transcript: {transcript_path}")
     print(f"  run info:   {run_dir / 'run-info.txt'}")
 

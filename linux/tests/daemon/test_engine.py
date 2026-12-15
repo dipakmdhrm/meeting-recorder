@@ -2,7 +2,7 @@
 Headless tests for the daemon Engine.
 
 The RecordingController is replaced with a fake (so no recorder/GLib), the
-TaskRunner with a recording stub (so pipeline submission is observed, not run),
+TaskRunner with a recording stub, the processor launcher with a fake,
 and JobManager with a temp-dir instance. This covers the snapshot/job logic
 lifted out of MainWindow — state naming, job-status-text tracking, the job-row
 actions, and the API-key / duplicate guards.
@@ -73,7 +73,7 @@ class FakeLauncher:
     def __init__(self):
         self.launches = []
 
-    def launch(self, audio, transcript, notes, *, on_status, on_done, on_error):
+    def launch(self, audio, transcript, notes, *, on_status, on_done, on_error, on_usage=None):
         handle = FakeProcessorHandle()
         self.launches.append(
             {
@@ -81,6 +81,7 @@ class FakeLauncher:
                 "on_status": on_status,
                 "on_done": on_done,
                 "on_error": on_error,
+                "on_usage": on_usage,
                 "handle": handle,
             }
         )
@@ -123,6 +124,19 @@ def _paths(tmp, name="10-00"):
     d = tmp / name
     d.mkdir(parents=True, exist_ok=True)
     return str(d / "recording.mp3"), str(d / "transcript.md"), str(d / "notes.md")
+
+
+def test_committed_recording_launches_processing(engine, tmp_path):
+    from meeting_recorder.core.recording_controller import PendingRecording
+
+    a, t, n = _paths(tmp_path)
+    pending = PendingRecording(Path(a), Path(t), Path(n), "10-00 standup")
+    engine._test["ctrl"]["ctrl"].cb["on_commit"](pending)
+
+    launches = engine._test["launcher"].launches
+    assert [launch["audio"] for launch in launches] == [a]
+    jobs = json.loads(engine.snapshot_json())["jobs"]
+    assert [j["label"] for j in jobs] == ["10-00 standup"]
 
 
 def test_state_name_defaults_idle(engine):
@@ -206,7 +220,6 @@ def test_cancel_job_marks_cancelled_and_removes(engine, tmp_path):
     job = engine._job_manager.jobs[0]
     engine.cancel_job(job.job_id)
     assert job.cancelled is True
-    assert job.token.cancelled is True
     assert engine._job_manager.jobs == []
 
 
@@ -245,3 +258,58 @@ def test_start_recording_starts_with_key(engine, monkeypatch):
     engine.set_title("Weekly sync")
     engine.start_recording("speaker")
     assert engine._test["ctrl"]["ctrl"].started_with == ("speaker", "Weekly sync")
+
+
+# ── job cost ──────────────────────────────────────────────────────────────────
+
+_TOTALS = {
+    "cost_usd": 0.0412,
+    "calls": 3,
+    "unknown_cost_calls": 0,
+    "input_tokens": 9000,
+    "output_tokens": 1500,
+    "thinking_tokens": 0,
+    "audio_seconds": 0.0,
+}
+
+
+def _job_with_usage(engine, tmp_path, totals=_TOTALS):
+    a, t, n = _paths(tmp_path)
+    engine.import_existing(a, t, n, "r")
+    engine._test["launcher"].launches[0]["on_usage"](totals)
+    return json.loads(engine.snapshot_json())["jobs"][0]
+
+
+def test_usage_totals_appear_as_job_cost(engine, tmp_path):
+    job = _job_with_usage(engine, tmp_path)
+    assert job["cost_text"] == "$0.04 est."
+
+
+def test_cost_survives_completion_and_error(engine, tmp_path):
+    _job_with_usage(engine, tmp_path)
+    engine._test["launcher"].launches[0]["on_error"]("summary failed")
+    assert json.loads(engine.snapshot_json())["jobs"][0]["cost_text"] == "$0.04 est."
+
+
+def test_unusable_usage_payload_leaves_no_cost(engine, tmp_path):
+    job = _job_with_usage(engine, tmp_path, totals={"calls": "x"})
+    assert job["cost_text"] == ""
+
+
+def test_job_without_usage_has_no_cost(engine, tmp_path):
+    a, t, n = _paths(tmp_path)
+    engine.import_existing(a, t, n, "r")
+    assert json.loads(engine.snapshot_json())["jobs"][0]["cost_text"] == ""
+
+
+def test_retry_clears_previous_cost(engine, tmp_path):
+    job = _job_with_usage(engine, tmp_path)
+    engine._test["launcher"].launches[0]["on_error"]("boom")
+    engine.retry_job(job["job_id"])
+    assert json.loads(engine.snapshot_json())["jobs"][0]["cost_text"] == ""
+
+
+def test_dismiss_drops_cost(engine, tmp_path):
+    job = _job_with_usage(engine, tmp_path)
+    engine.dismiss_job(job["job_id"])
+    assert job["job_id"] not in engine._job_cost_text

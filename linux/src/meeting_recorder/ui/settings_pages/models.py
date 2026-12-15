@@ -11,7 +11,6 @@ production, a synchronous callable in tests).
 from __future__ import annotations
 
 import json
-import threading
 from collections.abc import Callable
 
 import gi
@@ -21,7 +20,11 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
 from meeting_recorder.config.defaults import (
+    ASSEMBLYAI_MODELS,
+    DEFAULT_ASSEMBLYAI_MODEL,
+    DEFAULT_GEMINI_THINKING_LEVEL,
     GEMINI_MODELS,
+    GEMINI_THINKING_LEVELS,
     LLM_TIMEOUT_OPTIONS,
     OLLAMA_DEFAULT_HOST,
     OLLAMA_MODEL_INFO,
@@ -37,6 +40,7 @@ from meeting_recorder.config.defaults import (
 
 from ...core import install_spec as ispec
 from ...core.install_spec import InstallSpec, spec_to_json
+from ...core.task_runner import TaskRunner
 from ...services.ollama_service import OllamaClient
 from ...services.system_installer import (
     CudaInstaller,
@@ -47,18 +51,32 @@ from ...services.system_installer import (
 )
 from ...services.whisper_cpp_service import (
     WhisperCppBuilder,
-    WhisperCppModelDownloader,
     WhisperCppStatusChecker,
     detect_gpu_backend,
 )
-from ...services.whisper_service import WhisperDownloader, WhisperStatusChecker
+from ...services.whisper_service import WhisperStatusChecker
 from ...utils.gtk_compat import remove_all_children
 from ..model_row_grid import ModelRowGrid
 from ..settings_visibility import compute_section_visibility
 from .widgets import IdComboRow, action_row, install_button, make_scroll_page
 
+_THINKING_LEVEL_LABELS = {
+    "default": "Model default",
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+}
+
+_ASSEMBLYAI_MODEL_LABELS = {
+    "assemblyai-stt-3-7": "STT-3.7 (most accurate, 32 languages)",
+    "universal-2": "Universal-2 (99 languages, cheaper)",
+}
+
 _SERVICE_LABELS = {
     "gemini": "Google Gemini",
+    "elevenlabs": "ElevenLabs Scribe",
+    "assemblyai": "AssemblyAI",
+    "soniox": "Soniox",
     "whisper": "Whisper (local)",
     "whisper_cpp": "whisper.cpp (local, GPU)",
     "ollama": "Ollama (local)",
@@ -73,7 +91,6 @@ class ModelsPage:
         cfg: dict,
         *,
         whisper_checker: WhisperStatusChecker | None = None,
-        whisper_downloader: WhisperDownloader | None = None,
         ollama_client: OllamaClient | None = None,
         ollama_installer: OllamaInstaller | None = None,
         cuda_installer: CudaInstaller | None = None,
@@ -81,21 +98,21 @@ class ModelsPage:
         whisper_engine_installer: WhisperEngineInstaller | None = None,
         whisper_cpp_builder: WhisperCppBuilder | None = None,
         whisper_cpp_checker: WhisperCppStatusChecker | None = None,
-        whisper_cpp_downloader: WhisperCppModelDownloader | None = None,
         gpu_vendor: str | None = None,
         dispatcher: Callable = GLib.idle_add,
         engine=None,
+        runner: TaskRunner | None = None,
     ) -> None:
         # --- injected dependencies (real defaults for production) ---
         self._cfg = cfg
         self._dispatch = dispatcher
+        self._runner = runner or TaskRunner()
         # The daemon proxy. Installs/downloads are started on it and run in a
         # daemon-spawned child process, so they survive this window closing and
         # never load the heavy faster-whisper stack into the daemon. The status
         # checkers below stay here (read-only filesystem/HTTP probes).
         self._engine = engine
         self._whisper_checker = whisper_checker or WhisperStatusChecker()
-        self._whisper_dl = whisper_downloader or WhisperDownloader()
         self._ollama = ollama_client or OllamaClient()
         self._ollama_inst = ollama_installer or OllamaInstaller()
         self._cuda_inst = cuda_installer or CudaInstaller()
@@ -105,7 +122,6 @@ class ModelsPage:
         self._whisper_eng_inst = whisper_engine_installer or WhisperEngineInstaller()
         self._wcpp_builder = whisper_cpp_builder or WhisperCppBuilder()
         self._wcpp_checker = whisper_cpp_checker or WhisperCppStatusChecker()
-        self._wcpp_dl = whisper_cpp_downloader or WhisperCppModelDownloader()
         self._gpu_vendor = gpu_vendor if gpu_vendor is not None else detect_gpu_vendor()
 
         # --- widget references populated during build ---
@@ -147,17 +163,34 @@ class ModelsPage:
         )
         self._ss_combo.connect("notify::selected", lambda *_: self._update_models_visibility())
         services.add(self._ss_combo)
+
+        # Shared by the cloud services (Gemini requests, cloud transcription jobs), so it
+        # lives here rather than in a section that may be hidden.
+        t_ids = [str(m) for m in LLM_TIMEOUT_OPTIONS]
+        self._timeout_combo = IdComboRow(
+            "Processing timeout",
+            t_ids,
+            [f"{m} min" for m in LLM_TIMEOUT_OPTIONS],
+            str(self._cfg.get("llm_request_timeout_minutes", 3)),
+        )
+        services.add(self._timeout_combo)
         box.append(services)
 
         # Each section is a Box that holds one or more preference groups, shown
         # or hidden as a unit based on the selected services.
         self._gemini_section_widget = self._build_gemini_section()
+        self._elevenlabs_section_widget = self._build_elevenlabs_section()
+        self._assemblyai_section_widget = self._build_assemblyai_section()
+        self._soniox_section_widget = self._build_soniox_section()
         self._whisper_section_widget = self._build_whisper_section()
         self._wcpp_section_widget = self._build_whisper_cpp_section()
         self._ollama_section_widget = self._build_ollama_section()
         self._gpu_section_widget = self._build_gpu_section()
         for widget in (
             self._gemini_section_widget,
+            self._elevenlabs_section_widget,
+            self._assemblyai_section_widget,
+            self._soniox_section_widget,
             self._whisper_section_widget,
             self._wcpp_section_widget,
             self._ollama_section_widget,
@@ -175,6 +208,9 @@ class ModelsPage:
         ss = self._ss_combo.get_active_id() or "gemini"
         vis = compute_section_visibility(ts, ss)
         self._gemini_section_widget.set_visible(vis["gemini"])
+        self._elevenlabs_section_widget.set_visible(vis["elevenlabs"])
+        self._assemblyai_section_widget.set_visible(vis["assemblyai"])
+        self._soniox_section_widget.set_visible(vis["soniox"])
         self._whisper_section_widget.set_visible(vis["whisper"])
         self._wcpp_section_widget.set_visible(vis["wcpp"])
         self._ollama_section_widget.set_visible(vis["ollama"])
@@ -198,6 +234,11 @@ class ModelsPage:
         )
         group.add(self._gemini_ts_model_combo)
 
+        self._gemini_ts_thinking_combo = self._thinking_combo(
+            "Transcription thinking level", "gemini_transcription_thinking_level"
+        )
+        group.add(self._gemini_ts_thinking_combo)
+
         self._gemini_ss_model_combo = IdComboRow(
             "Summarization model",
             GEMINI_MODELS,
@@ -206,15 +247,88 @@ class ModelsPage:
         )
         group.add(self._gemini_ss_model_combo)
 
-        t_ids = [str(m) for m in LLM_TIMEOUT_OPTIONS]
-        self._timeout_combo = IdComboRow(
-            "Processing timeout",
-            t_ids,
-            [f"{m} min" for m in LLM_TIMEOUT_OPTIONS],
-            str(self._cfg.get("llm_request_timeout_minutes", 3)),
+        self._gemini_ss_thinking_combo = self._thinking_combo(
+            "Summarization thinking level", "gemini_summarization_thinking_level"
         )
-        group.add(self._timeout_combo)
+        group.add(self._gemini_ss_thinking_combo)
 
+        box.append(group)
+        return box
+
+    def _thinking_combo(self, title: str, key: str) -> IdComboRow:
+        combo = IdComboRow(
+            title,
+            GEMINI_THINKING_LEVELS,
+            [_THINKING_LEVEL_LABELS[level] for level in GEMINI_THINKING_LEVELS],
+            self._cfg.get(key, DEFAULT_GEMINI_THINKING_LEVEL),
+        )
+        combo.set_subtitle("Lower is faster and cheaper; thinking tokens are billed as output")
+        return combo
+
+    # -- ElevenLabs -----------------------------------------------------
+
+    def _build_elevenlabs_section(self) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        group = Adw.PreferencesGroup(
+            title="ElevenLabs Scribe",
+            description=(
+                "Cloud transcription with speaker separation and speaker names "
+                "(Scribe v3, about $0.20 per hour of audio; the free plan includes "
+                "some hours each month). ElevenLabs may use your audio to improve "
+                "its models unless you turn this off in your ElevenLabs account "
+                "under Terms and privacy, Data use."
+            ),
+        )
+        self._elevenlabs_key_entry = Adw.PasswordEntryRow(title="API key")
+        self._elevenlabs_key_entry.set_text(self._cfg.get("elevenlabs_api_key", ""))
+        group.add(self._elevenlabs_key_entry)
+        box.append(group)
+        return box
+
+    # -- AssemblyAI / Soniox ---------------------------------------------
+
+    # Shared description tail: these services only number speakers.
+    _NAME_PASS_NOTE = (
+        " Speakers are labelled by number, then named by your summarization model "
+        "from the conversation. Audio and transcripts are deleted from the service "
+        "as soon as the transcript is saved."
+    )
+
+    def _build_assemblyai_section(self) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        group = Adw.PreferencesGroup(
+            title="AssemblyAI",
+            description=(
+                "Cloud transcription with speaker separation (about $0.23 per hour "
+                "with STT-3.7, $0.17 with Universal-2; new accounts get free "
+                "credits)." + self._NAME_PASS_NOTE
+            ),
+        )
+        self._assemblyai_key_entry = Adw.PasswordEntryRow(title="API key")
+        self._assemblyai_key_entry.set_text(self._cfg.get("assemblyai_api_key", ""))
+        group.add(self._assemblyai_key_entry)
+        self._assemblyai_model_combo = IdComboRow(
+            "Model",
+            ASSEMBLYAI_MODELS,
+            [_ASSEMBLYAI_MODEL_LABELS[m] for m in ASSEMBLYAI_MODELS],
+            self._cfg.get("assemblyai_model", DEFAULT_ASSEMBLYAI_MODEL),
+        )
+        group.add(self._assemblyai_model_combo)
+        box.append(group)
+        return box
+
+    def _build_soniox_section(self) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        group = Adw.PreferencesGroup(
+            title="Soniox",
+            description=(
+                "Cloud transcription with speaker separation (about $0.10 per hour; "
+                "your audio is never used for training)." + self._NAME_PASS_NOTE
+            ),
+        )
+        self._soniox_key_entry = Adw.PasswordEntryRow(title="API key")
+        self._soniox_key_entry.set_text(self._cfg.get("soniox_api_key", ""))
+        group.add(self._soniox_key_entry)
         box.append(group)
         return box
 
@@ -505,9 +619,9 @@ class ModelsPage:
     # ------------------------------------------------------------------
 
     def refresh_local_model_statuses(self) -> None:
-        threading.Thread(target=self._check_whisper_statuses, daemon=True).start()
-        threading.Thread(target=self._check_whisper_cpp_statuses, daemon=True).start()
-        threading.Thread(target=self._check_ollama_statuses, daemon=True).start()
+        self._runner.submit(self._check_whisper_statuses, description="whisper status")
+        self._runner.submit(self._check_whisper_cpp_statuses, description="whisper.cpp status")
+        self._runner.submit(self._check_ollama_statuses, description="ollama status")
 
     def _check_whisper_statuses(self) -> None:
         if self._whisper_grid is None:  # engine not installed yet
@@ -577,7 +691,7 @@ class ModelsPage:
     def _start_install(self, spec: InstallSpec) -> None:
         """Hand an install to the daemon (runs in a child, survives window close)."""
         if self._engine is not None:
-            self._engine.start_install(spec_to_json(spec))
+            self._engine.call("StartInstall", spec_to_json(spec))
 
     def _grid_for_kind(self, kind: str):
         return {
@@ -631,7 +745,7 @@ class ModelsPage:
         if self._engine is None:
             return
         try:
-            running = json.loads(self._engine.get_installs())
+            running = json.loads(self._engine.call_value("GetInstalls") or "[]")
         except Exception:
             return
         for entry in running:
@@ -665,11 +779,23 @@ class ModelsPage:
         cfg["transcription_service"] = self._ts_combo.get_active_id() or "gemini"
         cfg["summarization_service"] = self._ss_combo.get_active_id() or "gemini"
         cfg["gemini_api_key"] = self._gemini_key_entry.get_text().strip()
+        cfg["elevenlabs_api_key"] = self._elevenlabs_key_entry.get_text().strip()
+        cfg["assemblyai_api_key"] = self._assemblyai_key_entry.get_text().strip()
+        cfg["assemblyai_model"] = (
+            self._assemblyai_model_combo.get_active_id() or DEFAULT_ASSEMBLYAI_MODEL
+        )
+        cfg["soniox_api_key"] = self._soniox_key_entry.get_text().strip()
         cfg["gemini_transcription_model"] = (
             self._gemini_ts_model_combo.get_active_id() or GEMINI_MODELS[0]
         )
         cfg["gemini_summarization_model"] = (
             self._gemini_ss_model_combo.get_active_id() or GEMINI_MODELS[0]
+        )
+        cfg["gemini_transcription_thinking_level"] = (
+            self._gemini_ts_thinking_combo.get_active_id() or DEFAULT_GEMINI_THINKING_LEVEL
+        )
+        cfg["gemini_summarization_thinking_level"] = (
+            self._gemini_ss_thinking_combo.get_active_id() or DEFAULT_GEMINI_THINKING_LEVEL
         )
         cfg["llm_request_timeout_minutes"] = int(self._timeout_combo.get_active_id() or "3")
         # These combos only exist once the corresponding opt-in engine is

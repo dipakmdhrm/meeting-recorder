@@ -2,7 +2,7 @@
 Tests for the pure tray helpers.
 
 The tray is a D-Bus StatusNotifierItem; the D-Bus wiring is integration-level and
-stays outside unit scope (see the test-coverage boundaries in CLAUDE.md). The
+stays outside unit scope (see the test boundaries in AGENTS.md). The
 icon-selection and menu-construction *policy* is pure and is guarded here.
 
 The helpers live in ``tray_model`` (gi-free) so this test runs without PyGObject

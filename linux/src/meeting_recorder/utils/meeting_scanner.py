@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ..processing.usage import UsageTotals, read_usage, summarize_usage
 from .filename import sanitize_title
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,9 @@ class Meeting:
     has_transcript: bool
     has_audio: bool
     duration_seconds: int | None  # audio duration in seconds, None if unknown
+    # AI usage totals from usage.json; None for meetings with no recorded usage
+    # (including every meeting processed before usage tracking existed).
+    usage_totals: UsageTotals | None = None
 
 
 def find_audio_file(meeting_path: Path) -> Path | None:
@@ -90,6 +94,7 @@ def scan_meetings(output_folder: str) -> list[Meeting]:
                 has_transcript=(meeting_dir / "transcript.md").exists(),
                 has_audio=bool(audio_files),
                 duration_seconds=int(duration) if duration is not None else None,
+                usage_totals=summarize_usage(read_usage(meeting_dir)),
             )
         )
 

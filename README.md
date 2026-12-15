@@ -16,8 +16,9 @@ This repository is a monorepo with two independent apps — a Linux desktop appl
 ### Features
 
 - **Record** system audio + microphone simultaneously, or microphone only
-- **Transcribe** with Google Gemini or local Whisper (timestamped, speaker-labeled transcript)
+- **Transcribe** with Google Gemini, ElevenLabs Scribe, AssemblyAI, Soniox, or local Whisper (timestamped, speaker-labeled transcript)
 - **Summarize** into structured Markdown notes with Google Gemini or local Ollama
+- **Meetings browser** — the Library tab lists past meetings with the day of the week, date, time, and duration; rename or delete them
 - **Summarize from the library** — re-run summarization for any past meeting from the meetings browser
 - **Local models** — run fully offline with no API key required
 - **Customizable prompts** — edit transcription and summarization prompts in Settings
@@ -26,6 +27,7 @@ This repository is a monorepo with two independent apps — a Linux desktop appl
 - **Low memory mode** — by default the window stays loaded in the background so reopening is instant; enable Low memory mode (Settings → General) to unload it on close instead, so the tray daemon idles at roughly a fifth of the memory at the cost of a brief delay when you reopen
 - **Call detection** — optionally monitor for active calls and get notified to start recording
 - **Start at system startup** — optionally launch the tray daemon automatically on login
+- **AI usage and cost**: every AI call is recorded per meeting with its tokens (or audio length for ElevenLabs, AssemblyAI and Soniox) and an estimated cost; the Library shows each meeting's total and a per-call breakdown, and finished jobs show what they cost
 
 ### Output Structure
 
@@ -42,6 +44,8 @@ Each recording session creates a folder:
                 └── notes.md
 ```
 
+Folders processed by this version also contain `usage.json`, a record of every AI call made for that meeting (see [AI Usage and Cost](#ai-usage-and-cost)).
+
 ### Requirements
 
 - Linux with a supported package manager: **apt** (Debian/Ubuntu/Mint), **dnf** (Fedora/RHEL), or **pacman** (Arch/Manjaro). Works on both **x86_64** and **arm64/aarch64**.
@@ -55,10 +59,13 @@ The base install is **Gemini-only and minimal** — no local engines or GPU libr
 | Service | Requirement |
 |---|---|
 | **Gemini** (transcription or summarization) | Free API key from [aistudio.google.com](https://aistudio.google.com) — no local install |
-
-> Your API key is stored in the system keyring (GNOME Keyring / KWallet) when one is available, falling back to a permission-restricted config file otherwise.
+| **ElevenLabs Scribe** (transcription) | API key from [elevenlabs.io](https://elevenlabs.io); the free plan includes some hours of transcription each month |
+| **AssemblyAI** (transcription) | API key from [assemblyai.com](https://www.assemblyai.com); new accounts get free credits |
+| **Soniox** (transcription) | API key from [soniox.com](https://soniox.com) |
 | **Whisper** (local transcription) | Engine (`faster-whisper`) installed on opt-in; model downloaded from HuggingFace (~500 MB – 3 GB); **NVIDIA GPU or CPU** |
 | **whisper.cpp** (local transcription, GPU) | Engine built from source on opt-in with the detected backend — **AMD (ROCm/Vulkan), Apple (Metal), NVIDIA (CUDA), or CPU**; GGML model downloaded from HuggingFace |
+
+> Your API keys are stored in the system keyring (GNOME Keyring / KWallet) when one is available, falling back to a permission-restricted config file otherwise.
 | **Ollama** (local summarization) | [Ollama](https://ollama.com) installed and running (`ollama serve`); uses NVIDIA/AMD/Apple GPU automatically |
 
 ### Installation
@@ -155,6 +162,9 @@ daemon if needed and opens a window. To run the pieces directly, use
 | Service | How it works | Requires |
 |---|---|---|
 | **Google Gemini** | Audio sent to Gemini API | API key |
+| **ElevenLabs Scribe** | Audio sent to the ElevenLabs API, which separates speakers and names them itself | ElevenLabs API key |
+| **AssemblyAI** | Audio sent to the AssemblyAI API, which separates speakers; your summarization model then names them | AssemblyAI API key |
+| **Soniox** | Audio sent to the Soniox API, which separates speakers; your summarization model then names them | Soniox API key |
 | **Whisper** | Runs locally via `faster-whisper` | Engine installed + model downloaded in Settings → Models; NVIDIA GPU or CPU |
 | **whisper.cpp** | Runs locally via a from-source whisper.cpp build | Engine built + GGML model downloaded in Settings → Models; **GPU on AMD / Apple / NVIDIA / Vulkan**, or CPU |
 
@@ -173,7 +183,10 @@ Open **Settings** (gear icon → **Preferences**, or the tray menu). The gear ic
 
 1. **General tab** — choose your transcription and summarization services; set output folder and recording quality
 2. **Models tab** — configure the selected services:
-   - *Gemini*: paste your API key and choose a model
+   - *Gemini*: paste your API key, then choose a model and a thinking level for transcription and for summarization
+   - *ElevenLabs Scribe*: paste your ElevenLabs API key
+   - *AssemblyAI*: paste your AssemblyAI API key and choose a model
+   - *Soniox*: paste your Soniox API key
    - *Whisper*: install the engine (first time), then select a model and click Download
    - *whisper.cpp*: pick an acceleration backend and build the engine (first time), then download a GGML model
    - *Ollama*: set host and click Download next to your preferred model
@@ -185,7 +198,7 @@ Open **Settings** (gear icon → **Preferences**, or the tray menu). The gear ic
 
 | Setting | Description |
 |---|---|
-| Transcription service | Gemini (cloud), Whisper (local), or whisper.cpp (local, GPU) |
+| Transcription service | Gemini, ElevenLabs Scribe, AssemblyAI or Soniox (cloud), Whisper (local), or whisper.cpp (local, GPU) |
 | Summarization service | Gemini (cloud) or Ollama (local) |
 | Start at system startup | Launch automatically on login |
 | Enable call detection | Monitor for active calls and notify you to start recording |
@@ -195,13 +208,58 @@ Open **Settings** (gear icon → **Preferences**, or the tray menu). The gear ic
 
 #### Models tab
 
+**Services**
+
+| Setting | Description |
+|---|---|
+| Processing timeout | Max time to wait for a Gemini response or a cloud transcription job (1-15 min) |
+
 **Gemini**
 
 | Setting | Description |
 |---|---|
 | API key | Required when Gemini is selected for transcription or summarization |
-| Model | Gemini model to use (`gemini-flash-latest` recommended) |
-| Processing timeout | Max time to wait for a Gemini response (1–10 min) |
+| Transcription model / Summarization model | Gemini model for each stage (default `gemini-3.8-flash`) |
+| Transcription thinking level / Summarization thinking level | Model default, Low, Medium, or High, set separately for each stage (default Low for both). Thinking tokens are billed as output and count against the model's output limit, so a lower level is faster and cheaper |
+
+Available models:
+
+| Model | Notes |
+|---|---|
+| `gemini-3.8-flash` | Default. Fastest and cheapest; works on a free API key |
+| `gemini-4-carbon` | Most accurate speaker labels in our tests; paid tier only; output limit 32,768 tokens (about an hour of busy conversation) |
+| `gemini-4-neon` | Accurate speaker labels, catches short interjections; paid tier only |
+| `gemini-4-hydrogen` | Gemini 4 on a free API key; less reliable speaker labels |
+| `gemini-3.1-pro-preview` | Pro model; paid tier only |
+
+When upgrading, a model that is no longer offered is switched automatically: `gemini-pro-latest` and `gemini-2.5-pro` become `gemini-3.1-pro-preview` (the model `gemini-pro-latest` already served), and every other old model becomes `gemini-3.8-flash`.
+
+**ElevenLabs Scribe**
+
+| Setting | Description |
+|---|---|
+| API key | Required when ElevenLabs Scribe is selected for transcription |
+
+Scribe separates speakers and names them from the conversation; speakers it can't name are labeled Person 1, Person 2, and so on. Sound events such as `[laughs]` stay in the transcript. The transcription prompt is not used. It costs about $0.20 per hour of audio. ElevenLabs may use your audio to improve its models unless you opt out in your ElevenLabs account under **Terms and privacy > Data use**.
+
+**AssemblyAI**
+
+| Setting | Description |
+|---|---|
+| API key | Required when AssemblyAI is selected for transcription |
+| Model | `STT-3.7` (default, most accurate, 32 languages; about $0.23 per hour with speaker labels; audio in other languages falls back to Universal-2) or `Universal-2` (99 languages, about $0.17 per hour) |
+
+New AssemblyAI accounts get free credits. The uploaded audio and the transcript are deleted from AssemblyAI as soon as the transcript is saved.
+
+**Soniox**
+
+| Setting | Description |
+|---|---|
+| API key | Required when Soniox is selected for transcription |
+
+Soniox costs about $0.10 per hour of audio, speaker labels included, and never uses your audio for training. The uploaded file and the transcription are deleted from Soniox as soon as the transcript is saved.
+
+**Speaker names with AssemblyAI and Soniox:** both services separate speakers but only number them. The app then sends the transcript to your summarization model (Gemini or Ollama), which names each speaker from the conversation, for example when someone introduces themselves or is addressed by name. Speakers it can't identify stay as Person 1, Person 2, and so on. This extra call is small and shows in the meeting's usage as "Speaker names". The transcription prompt is not used by either service.
 
 **Whisper**
 
@@ -272,6 +330,15 @@ Note: transcription prompts apply to Gemini only — the local Whisper and whisp
 4. After 5 seconds, transcription starts automatically
 5. When done, links to the transcript and notes files appear in the window
 
+### AI Usage and Cost
+
+Every successful AI call made for a meeting is recorded in its folder's `usage.json`: transcription, speaker naming (AssemblyAI and Soniox), notes, and the auto-generated or AI title. Each record has the time, stage, service and model, the thinking level, and either the input, output, thinking and cached token counts (Gemini, Ollama) or the audio length (ElevenLabs, AssemblyAI, Soniox).
+
+- **Library:** each meeting's row shows its total, e.g. `1h 2m  ·  $0.34 est.`. The info button next to it lists every call with its tokens and cost.
+- **Recorder tab:** a finished job shows what that job cost, e.g. `Done  ·  $0.04 est.`. A failed job shows what it spent before failing.
+
+Costs are estimates at paid-tier list prices (Gemini per token, with thinking tokens billed as output; ElevenLabs Scribe at $0.20, AssemblyAI at $0.23 or $0.17, and Soniox at $0.10 per hour of audio). The APIs don't say whether a key is on a free tier, so free-tier usage is shown at the paid price even though it costs nothing. Local engines (Whisper, whisper.cpp, Ollama) are recorded at $0. Costs are worked out from the current price list each time they are shown, so when a price changes, the costs of past meetings change with it. Meetings processed before usage tracking have no usage data and look as before.
+
 ### Noise Reduction (Optional)
 
 If your microphone picks up too much ambient noise, enable PipeWire's WebRTC noise suppression:
@@ -319,7 +386,7 @@ error.log  — WARNING and above
 - **Use Existing Recording** — import an external audio file and transcribe/summarize it
 - **Silenced-mic warning** — if the system mutes the mic mid-recording (e.g. an answered call), the audio is kept and you're warned instead of getting a silent transcript
 - **Do Not Disturb while recording** (optional) — silence notifications during capture
-- **Meetings browser** — browse and read past transcripts and notes; rename or delete meetings
+- **Meetings browser** — browse and read past transcripts and notes, each listed with the day of the week, date, time, and duration (same format as the Linux Library); rename or delete meetings
 - **Audio playback** — play back recordings directly in the meeting detail view
 - Recordings saved to `Documents/Meetings/` — same structure as the Linux app
 

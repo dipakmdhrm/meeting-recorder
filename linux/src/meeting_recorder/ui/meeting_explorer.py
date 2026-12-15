@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import subprocess
-import threading
-from datetime import datetime
+from pathlib import Path
 
 import gi
 
@@ -16,7 +16,13 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from meeting_recorder.config import settings
-from meeting_recorder.config.defaults import TITLE_PROMPT
+from meeting_recorder.processing.usage import (
+    read_usage,
+    summarize_usage,
+    totals_cost_text,
+    usage_breakdown_lines,
+)
+from meeting_recorder.utils.meeting_format import format_meeting_subtitle
 from meeting_recorder.utils.meeting_scanner import (
     Meeting,
     delete_meetings,
@@ -25,7 +31,9 @@ from meeting_recorder.utils.meeting_scanner import (
     write_metadata,
 )
 
-from ..utils.glib_bridge import idle_call
+from ..core.run_mode import PROCESS_FLAG, TITLE_FLAG
+from ..core.task_runner import TaskRunner
+from ..daemon.child_io import spawn_child
 from ..utils.gtk_compat import remove_all_children
 
 logger = logging.getLogger(__name__)
@@ -34,9 +42,13 @@ logger = logging.getLogger(__name__)
 class MeetingExplorer(Gtk.Box):
     """Scrollable meeting list with AI title generation and multi-select delete."""
 
-    def __init__(self, on_summarize=None) -> None:
+    def __init__(self, runner: TaskRunner, on_summarize=None) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
+        # Disk work (rename, delete) runs on the window's TaskRunner; results
+        # come back on the main thread, which is the only place rows and
+        # Meeting objects are changed.
+        self._runner = runner
         self._on_summarize_callback = on_summarize
         self._meeting_rows: list[dict] = []  # [{meeting, check, row, ...}, ...]
 
@@ -150,21 +162,9 @@ class MeetingExplorer(Gtk.Box):
         # label for double-click editing (see _add_meeting_row's gesture below).
         title_box.append(primary_label)
 
-        # Secondary line: date, time, duration
-        date_str = meeting.date.strftime("%b %d, %Y")
-        time_str = meeting.date.strftime("%I:%M %p").lstrip("0")
-        parts = [date_str, time_str]
-        if meeting.duration_seconds is not None:
-            dur = meeting.duration_seconds
-            if dur >= 3600:
-                parts.append(f"{dur // 3600}h {(dur % 3600) // 60}m")
-            else:
-                parts.append(f"{dur // 60}m")
-        secondary_text = "  \u00b7  ".join(parts)
+        # Secondary line: weekday, date, time, duration, estimated AI cost
         secondary_label = Gtk.Label(xalign=0)
-        secondary_label.set_markup(
-            f'<span size="small" foreground="gray">{GLib.markup_escape_text(secondary_text)}</span>'
-        )
+        self._set_subtitle(secondary_label, meeting)
         title_box.append(secondary_label)
 
         row.append(title_box)
@@ -222,6 +222,13 @@ class MeetingExplorer(Gtk.Box):
             )
             row.append(summarize_btn)
             row_data["summarize_btn"] = summarize_btn
+
+        # AI usage button — only for meetings with recorded usage
+        usage_slot = Gtk.Box()
+        usage_slot.set_valign(Gtk.Align.CENTER)
+        row.append(usage_slot)
+        row_data["usage_slot"] = usage_slot
+        self._fill_usage_slot(row_data)
 
         # Rename button
         rename_btn = Gtk.Button(icon_name="document-edit-symbolic")
@@ -321,29 +328,22 @@ class MeetingExplorer(Gtk.Box):
             if not new_title or new_title == (meeting.title or meeting.time_label):
                 return  # no change
 
-            # Rename in background
-            def _bg():
-                try:
-                    write_metadata(
-                        meeting.path,
-                        {
-                            "title": new_title,
-                        },
-                    )
-                    new_path = rename_meeting_dir(meeting, new_title)
-                    meeting.path = new_path
-                    meeting.title = new_title
-                    meeting.time_label = new_path.name
-                    idle_call(_update_label, new_title)
-                except Exception as exc:
-                    logger.warning("Inline rename failed: %s", exc)
-                    idle_call(_update_label, None)
+            def _rename():
+                write_metadata(meeting.path, {"title": new_title})
+                return rename_meeting_dir(meeting, new_title)
 
-            def _update_label(title):
-                if title:
-                    primary_label.set_text(title)
+            def _renamed(new_path):
+                meeting.path = new_path
+                meeting.title = new_title
+                meeting.time_label = new_path.name
+                primary_label.set_text(new_title)
 
-            threading.Thread(target=_bg, daemon=True).start()
+            self._runner.submit(
+                _rename,
+                on_done=_renamed,
+                on_error=lambda exc: logger.warning("Inline rename failed: %s", exc),
+                description=f"rename meeting: {meeting.time_label}",
+            )
 
         def _cancel(*_):
             if committing["done"]:
@@ -412,13 +412,10 @@ class MeetingExplorer(Gtk.Box):
 
             meetings_to_delete = [rd["meeting"] for rd in rows]
 
-            def _bg():
-                cfg = settings.load()
-                output_folder = cfg.get("output_folder", "~/meetings")
-                succeeded, failures = delete_meetings(meetings_to_delete, output_folder)
-                idle_call(_done, succeeded, failures, rows)
+            output_folder = settings.load().get("output_folder", "~/meetings")
 
-            def _done(succeeded, failures, rows):
+            def _done(result):
+                succeeded, failures = result
                 succeeded_paths = {m.path for m in succeeded}
                 for rd in rows:
                     if rd["meeting"].path in succeeded_paths:
@@ -436,7 +433,13 @@ class MeetingExplorer(Gtk.Box):
                     self._empty_label.set_visible(True)
                     self._list_box.set_visible(False)
 
-            threading.Thread(target=_bg, daemon=True).start()
+            self._runner.submit(
+                delete_meetings,
+                meetings_to_delete,
+                output_folder,
+                on_done=_done,
+                description=f"delete {len(meetings_to_delete)} meeting(s)",
+            )
 
         alert.choose(self.get_root(), None, _on_choice)
 
@@ -452,53 +455,40 @@ class MeetingExplorer(Gtk.Box):
         spinner.start()
         ai_box.append(spinner)
 
-        def _bg():
+        # The title call runs in a short-lived --process child so the Gemini
+        # SDK never loads into this window; its callbacks arrive on the main loop.
+        reply: dict = {"title": None, "path": None, "error": None}
+
+        def _on_message(prefix: str, payload: str) -> None:
+            if prefix == "ERROR":
+                reply["error"] = payload
+                return
+            if prefix != "RESULT":
+                return
             try:
-                notes_path = meeting.path / "notes.md"
-                if not notes_path.exists():
-                    raise RuntimeError("notes.md not found")
+                result = json.loads(payload)
+                reply["title"], reply["path"] = result["title"], result["path"]
+            except (ValueError, KeyError, TypeError):
+                reply["error"] = "title generation returned a malformed result"
 
-                notes_text = notes_path.read_text(encoding="utf-8")
-                cfg = settings.load()
-
-                service = cfg.get("summarization_service", "gemini")
-                if service == "gemini" and not cfg.get("gemini_api_key"):
-                    raise RuntimeError("Gemini API key is not configured. Please open Settings.")
-
-                # Construct provider directly with title prompt
-                provider = self._build_title_provider(cfg)
-                title = provider.summarize(notes_text)
-
-                # Clean up the title
-                title = title.strip().strip('"').strip("'").strip()
-                if not title:
-                    raise RuntimeError("LLM returned empty title")
-
-                # Write metadata BEFORE rename (path must still be valid)
-                write_metadata(
-                    meeting.path,
-                    {
-                        "title": title,
-                        "generated_at": datetime.now().isoformat(),
-                    },
-                )
-
-                # Rename folder on disk
-                new_path = rename_meeting_dir(meeting, title)
-                meeting.path = new_path
-                meeting.title = title
-                meeting.time_label = new_path.name
-
-                idle_call(_done, title, None)
-
-            except Exception as exc:
-                idle_call(_done, None, str(exc))
+        def _on_exit(_stderr_lines: list[str]) -> None:
+            if reply["title"] and reply["path"]:
+                meeting.path = Path(reply["path"])
+                meeting.title = reply["title"]
+                meeting.time_label = meeting.path.name
+                _done(reply["title"], None)
+                return
+            _done(None, reply["error"] or "title generation exited without a result")
 
         def _done(title, error):
             remove_all_children(ai_box)
 
             if title:
                 row_data["primary_label"].set_text(title)
+                # The title call was just recorded; show the updated cost.
+                meeting.usage_totals = summarize_usage(read_usage(meeting.path))
+                self._set_subtitle(row_data["secondary_label"], meeting)
+                self._fill_usage_slot(row_data)
             else:
                 # Show error and restore AI button
                 escaped = GLib.markup_escape_text(error or "Unknown error")
@@ -507,16 +497,79 @@ class MeetingExplorer(Gtk.Box):
                 )
                 ai_box.append(row_data["ai_btn"])
 
-        threading.Thread(target=_bg, daemon=True).start()
+        try:
+            spawn_child(
+                [PROCESS_FLAG, TITLE_FLAG, str(meeting.path)],
+                on_message=_on_message,
+                on_exit=_on_exit,
+            )
+        except GLib.Error as exc:
+            _done(None, f"Could not start title generation: {exc.message}")
+
+    # -- AI usage --------------------------------------------------------------
 
     @staticmethod
-    def _build_title_provider(config: dict):
-        """Construct a summarization provider with the title-generation prompt."""
-        from meeting_recorder.processing.summarization import create_summarization_provider
-
-        return create_summarization_provider(
-            {
-                **config,
-                "summarization_prompt": config.get("title_prompt") or TITLE_PROMPT,
-            }
+    def _set_subtitle(label: Gtk.Label, meeting: Meeting) -> None:
+        text = format_meeting_subtitle(
+            meeting.date, meeting.duration_seconds, totals_cost_text(meeting.usage_totals)
         )
+        label.set_markup(
+            f'<span size="small" foreground="gray">{GLib.markup_escape_text(text)}</span>'
+        )
+
+    def _fill_usage_slot(self, row_data: dict) -> None:
+        slot = row_data["usage_slot"]
+        remove_all_children(slot)
+        if row_data["meeting"].usage_totals is None:
+            return
+        btn = Gtk.Button(icon_name="dialog-information-symbolic")
+        btn.add_css_class("flat")
+        btn.set_tooltip_text("AI usage and estimated cost")
+        btn.connect("clicked", lambda b, rd=row_data: self._show_usage_popover(b, rd["meeting"]))
+        slot.append(btn)
+
+    @staticmethod
+    def _show_usage_popover(button: Gtk.Button, meeting: Meeting) -> None:
+        """List every recorded AI call for the meeting, read fresh from usage.json."""
+        records = read_usage(meeting.path)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        for margin in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{margin}")(10)
+
+        heading = Gtk.Label(xalign=0)
+        heading.set_markup("<b>AI usage</b>")
+        box.append(heading)
+
+        lines = usage_breakdown_lines(records) or ["No AI usage recorded."]
+        calls = Gtk.Label(label="\n".join(lines), xalign=0)
+        calls.add_css_class("monospace")
+        calls.set_selectable(True)
+        box.append(calls)
+
+        totals = summarize_usage(records)
+        if totals is not None:
+            total = Gtk.Label(xalign=0)
+            total.set_markup(
+                f"<b>Total:</b> {GLib.markup_escape_text(totals_cost_text(totals))}"
+                f" across {totals.calls} call{'s' if totals.calls != 1 else ''}"
+            )
+            box.append(total)
+
+        note = Gtk.Label(
+            label=(
+                "Estimated at paid-tier list prices; free-tier usage costs nothing. "
+                "Only calls made since usage tracking was added are listed."
+            ),
+            xalign=0,
+            wrap=True,
+            max_width_chars=60,
+        )
+        note.add_css_class("dim-label")
+        note.add_css_class("caption")
+        box.append(note)
+
+        popover = Gtk.Popover()
+        popover.set_child(box)
+        popover.set_parent(button)
+        popover.connect("closed", lambda p: p.unparent())
+        popover.popup()

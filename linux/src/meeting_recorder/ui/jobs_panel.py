@@ -16,7 +16,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
-from ..core.job import Job, actions_for_status
+from ..core.job import Job, actions_for_status, job_row_subtitle
 from ..core.job import JobStatus as JobStatus
 from ..utils.glib_bridge import assert_main_thread
 from ..utils.gtk_compat import remove_all_children
@@ -99,11 +99,11 @@ class JobsPanel:
             status_icon.set_visible(True)
             if job.status is JobStatus.DONE:
                 status_icon.set_from_icon_name("emblem-ok-symbolic")
-                row.set_subtitle("Done")
             elif job.status is JobStatus.ERROR:
                 status_icon.set_from_icon_name("dialog-error-symbolic")
-                err = (job.error_msg or "Error")[:60]
-                row.set_subtitle(f"Error: {err}")
+            row.set_subtitle(
+                job_row_subtitle(job.status, job.error_msg, getattr(job, "cost_text", ""))
+            )
 
         self._rebuild_action_box(job)
 

@@ -13,10 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from ...config.defaults import (
+    DEFAULT_GEMINI_MODEL,
+    DEFAULT_GEMINI_THINKING_LEVEL,
     GEMINI_TRANSCRIPTION_PROMPT,
     SUMMARIZATION_PROMPT,
 )
 from ...core.retry import retry_on_transient
+from ..usage import OnUsage, UsageRecord, new_record, report_usage
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +34,9 @@ _TRANSCRIPTION_TEMPERATURE = 0
 # Request the maximum output tokens so long transcripts are never silently truncated.
 # The API caps this at the model's own limit, so it is safe to set high.
 _MAX_OUTPUT_TOKENS = 65_536
+
+# Levels sent as thinking_config; anything else leaves the model's default.
+_THINKING_LEVELS = ("low", "medium", "high")
 
 
 # finish_reason values (from google.genai types.FinishReason) that mean the model
@@ -87,9 +93,10 @@ def _require_text(response: Any, context: str) -> str:
                 if finish_reason == types.FinishReason.MAX_TOKENS:
                     _truncation_error = RuntimeError(
                         f"Gemini output was truncated ({context}): "
-                        "the response hit the token limit. "
-                        "Try a shorter recording, or switch to gemini-2.5-flash / gemini-2.5-pro "
-                        "which support up to 65,536 output tokens."
+                        "the response hit the model's output limit, which includes thinking "
+                        "tokens. Lower the thinking level in Settings, use a shorter recording, "
+                        "or pick a model with a higher limit (Gemini 4 Carbon allows 32,768 "
+                        "output tokens; the other models allow 65,536)."
                     )
             except ImportError:
                 pass
@@ -111,6 +118,51 @@ def _require_text(response: Any, context: str) -> str:
         feedback = getattr(response, "prompt_feedback", None)
         raise RuntimeError(f"Gemini returned no text for {context}. prompt_feedback={feedback}")
     return str(text).strip()
+
+
+def _token_count(usage: Any, name: str) -> int | None:
+    value = getattr(usage, name, None)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _usage_record(response: Any, stage: str, model: str, thinking_level: str) -> UsageRecord | None:
+    """Build a usage record from a response's ``usage_metadata`` (None if absent)."""
+    usage = getattr(response, "usage_metadata", None)
+    if usage is None:
+        return None
+    version = getattr(response, "model_version", None)
+    return new_record(
+        stage,
+        "gemini",
+        model,
+        model_version=version if isinstance(version, str) else None,
+        thinking_level=thinking_level,
+        input_tokens=_token_count(usage, "prompt_token_count"),
+        output_tokens=_token_count(usage, "candidates_token_count"),
+        thinking_tokens=_token_count(usage, "thoughts_token_count"),
+        cached_tokens=_token_count(usage, "cached_content_token_count"),
+    )
+
+
+def _generate_config(
+    timeout_ms: int,
+    thinking_level: str,
+    temperature: float | None = None,
+) -> dict[str, Any]:
+    """Build the ``generate_content`` config shared by transcription and summarization.
+
+    Pure. ``thinking_config`` is sent only for an explicit level; "default" (or any
+    unrecognised value) sends none, so each model keeps its own default.
+    """
+    config: dict[str, Any] = {
+        "max_output_tokens": _MAX_OUTPUT_TOKENS,
+        "http_options": {"timeout": timeout_ms},
+    }
+    if temperature is not None:
+        config["temperature"] = temperature
+    if thinking_level in _THINKING_LEVELS:
+        config["thinking_config"] = {"thinking_level": thinking_level}
+    return config
 
 
 def _wrap_timeout(exc: Exception, context: str, timeout_ms: int) -> Exception:
@@ -138,10 +190,12 @@ class GeminiProvider:
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-2.5-flash",
+        model: str = DEFAULT_GEMINI_MODEL,
         transcription_prompt: str = "",
         summarization_prompt: str = "",
         timeout_minutes: int = 3,
+        thinking_level: str = DEFAULT_GEMINI_THINKING_LEVEL,
+        on_usage: OnUsage | None = None,
     ) -> None:
         self._api_key = api_key
         self._model = model
@@ -149,6 +203,8 @@ class GeminiProvider:
         self._transcription_prompt = transcription_prompt or GEMINI_TRANSCRIPTION_PROMPT
         self._summarization_prompt = summarization_prompt or SUMMARIZATION_PROMPT
         self._generate_timeout_ms = timeout_minutes * 60_000
+        self._thinking_level = thinking_level
+        self._on_usage = on_usage
         self._client: Any = None
 
     def _get_client(self) -> Any:
@@ -200,16 +256,18 @@ class GeminiProvider:
                 lambda: client.models.generate_content(
                     model=self._model,
                     contents=[uploaded, self._transcription_prompt],
-                    config={
-                        "temperature": _TRANSCRIPTION_TEMPERATURE,
-                        "max_output_tokens": _MAX_OUTPUT_TOKENS,
-                        "http_options": {"timeout": self._generate_timeout_ms},
-                    },
+                    config=_generate_config(
+                        self._generate_timeout_ms,
+                        self._thinking_level,
+                        temperature=_TRANSCRIPTION_TEMPERATURE,
+                    ),
                 ),
                 description="Gemini transcription",
             )
         except Exception as exc:
             raise _wrap_timeout(exc, "transcription", self._generate_timeout_ms) from exc
+        # Report before checking the text: a truncated response is still billed.
+        self._report_usage(response, "transcription")
         return _require_text(response, "transcription")
 
     # ------------------------------------------------------------------
@@ -237,20 +295,24 @@ class GeminiProvider:
                 lambda: client.models.generate_content(
                     model=self._model,
                     contents=[prompt],
-                    config={
-                        "max_output_tokens": _MAX_OUTPUT_TOKENS,
-                        "http_options": {"timeout": self._generate_timeout_ms},
-                    },
+                    config=_generate_config(self._generate_timeout_ms, self._thinking_level),
                 ),
                 description="Gemini summarization",
             )
         except Exception as exc:
             raise _wrap_timeout(exc, "summarization", self._generate_timeout_ms) from exc
+        self._report_usage(response, "summarization")
         return _require_text(response, "summarization")
 
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def _report_usage(self, response: Any, stage: str) -> None:
+        report_usage(
+            self._on_usage,
+            lambda: _usage_record(response, stage, self._model, self._thinking_level),
+        )
 
     def _wait_for_active(
         self, client: Any, file_obj: Any, on_status: Callable[[str], None] | None

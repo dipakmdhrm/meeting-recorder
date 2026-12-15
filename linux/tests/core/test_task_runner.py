@@ -1,5 +1,5 @@
 """
-Tests for TaskRunner and CancelToken.
+Tests for TaskRunner.
 
 The main-thread scheduler is injected as an immediate call, so callbacks run
 synchronously on the worker thread — no GLib main loop required.
@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from meeting_recorder.core.task_runner import CancelToken, TaskRunner
+from meeting_recorder.core.task_runner import TaskRunner
 
 
 def immediate(callback):
@@ -145,27 +145,3 @@ class TestShutdown:
         while runner.active_descriptions() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert runner.active_descriptions() == []
-
-
-class TestCancelToken:
-    def test_starts_uncancelled(self):
-        assert CancelToken().cancelled is False
-
-    def test_cancel_sets_flag(self):
-        token = CancelToken()
-        token.cancel()
-        assert token.cancelled is True
-
-    def test_visible_across_threads(self):
-        token = CancelToken()
-        seen = threading.Event()
-
-        def worker():
-            while not token.cancelled:
-                time.sleep(0.005)
-            seen.set()
-
-        t = threading.Thread(target=worker, daemon=True)
-        t.start()
-        token.cancel()
-        assert seen.wait(2)
