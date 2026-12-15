@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import signal
+import time
 
 from gi.repository import GLib
 
@@ -70,6 +71,7 @@ class Daemon:
         self._engine.restore_persisted_jobs()
 
         cfg = settings.load()
+        self._recover_interrupted_recordings(cfg.get("output_folder", "~/meetings"))
         if cfg.get("call_detection_enabled"):
             self._start_call_detector()
 
@@ -109,6 +111,28 @@ class Daemon:
     def _on_signal(self) -> bool:
         self.quit()
         return GLib.SOURCE_REMOVE
+
+    def _recover_interrupted_recordings(self, output_folder: str) -> None:
+        from ..audio.recovery import recover_interrupted
+
+        self._runner.submit(
+            recover_interrupted,
+            output_folder,
+            time.time(),
+            on_done=self._on_recordings_recovered,
+            on_error=lambda exc: logger.warning("Recording recovery failed: %s", exc),
+            description="recover interrupted recordings",
+        )
+
+    def _on_recordings_recovered(self, folders) -> None:
+        if not folders:
+            return
+        from ..ui.notifications import notify
+
+        notify(
+            summary="Recovered an interrupted recording",
+            body="\n".join(f.name for f in folders) + "\nOpen the Library to process it.",
+        )
 
     # ------------------------------------------------------------------
     # Tray
