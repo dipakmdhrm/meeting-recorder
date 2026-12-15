@@ -44,6 +44,7 @@
     <string name="notif_channel_recording">Recording</string>
     <string name="notif_recording_title">Recording meeting</string>
     <string name="notif_recording_text">Tap to return to Meeting Recorder</string>
+    <string name="notif_action_stop">Stop</string>
 
     <!-- Meetings Screen -->
     <string name="title_meetings">Meetings</string>

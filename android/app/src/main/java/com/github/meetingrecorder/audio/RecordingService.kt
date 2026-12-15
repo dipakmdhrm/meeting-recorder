@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -28,6 +29,9 @@ data class RecorderStatus(
     val outputPath: String? = null,
     // True if the OS silenced the mic at any point — the recording is likely empty of sound.
     val silenced: Boolean = false,
+    val title: String? = null,
+    // SystemClock.elapsedRealtime() when capture started; the elapsed time is derived from it.
+    val startedAtMillis: Long = 0,
 )
 
 /**
@@ -35,6 +39,10 @@ data class RecorderStatus(
  * foreground service is what keeps microphone capture alive when the app is backgrounded by a
  * notification, another app, or a call UI — without it, Android cuts the mic and the recording goes
  * silent. The result (and whether the mic was silenced) is published through [status].
+ *
+ * The service, not the ViewModel, is the source of truth for a recording in progress: [status]
+ * carries its file, title and start time, so a recreated ViewModel can pick it up, and the
+ * notification's Stop action ends it like the in-app button.
  */
 class RecordingService : Service() {
 
@@ -62,6 +70,7 @@ class RecordingService : Service() {
             return
         }
         val bitrate = intent.getIntExtra(EXTRA_BITRATE, 64_000)
+        val title = intent.getStringExtra(EXTRA_TITLE)
 
         createChannel()
         ServiceCompat.startForeground(
@@ -77,7 +86,12 @@ class RecordingService : Service() {
                 _status.value = _status.value.copy(silenced = true)
             }
             enableDndIfRequested()
-            _status.value = RecorderStatus(RecordingPhase.RECORDING, file.absolutePath)
+            _status.value = RecorderStatus(
+                phase = RecordingPhase.RECORDING,
+                outputPath = file.absolutePath,
+                title = title,
+                startedAtMillis = SystemClock.elapsedRealtime(),
+            )
         } catch (e: Exception) {
             _status.value = RecorderStatus(RecordingPhase.FAILED)
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -149,12 +163,19 @@ class RecordingService : Service() {
             },
             PendingIntent.FLAG_IMMUTABLE,
         )
+        val stopIntent = PendingIntent.getService(
+            this,
+            0,
+            stopIntent(this),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.notif_recording_title))
             .setContentText(getString(R.string.notif_recording_text))
             .setSmallIcon(R.drawable.ic_stat_mic)
             .setOngoing(true)
             .setContentIntent(contentIntent)
+            .addAction(R.drawable.ic_stat_mic, getString(R.string.notif_action_stop), stopIntent)
             .build()
     }
 
@@ -165,25 +186,28 @@ class RecordingService : Service() {
         private const val ACTION_STOP = "com.github.meetingrecorder.action.STOP"
         private const val EXTRA_DIR = "dir"
         private const val EXTRA_BITRATE = "bitrate"
+        private const val EXTRA_TITLE = "title"
 
         private val _status = MutableStateFlow(RecorderStatus())
         val status: StateFlow<RecorderStatus> = _status.asStateFlow()
 
-        fun start(context: Context, dir: File, bitrate: Int) {
+        fun start(context: Context, dir: File, bitrate: Int, title: String?) {
             _status.value = RecorderStatus(RecordingPhase.IDLE)
             val intent = Intent(context, RecordingService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_DIR, dir.absolutePath)
                 putExtra(EXTRA_BITRATE, bitrate)
+                putExtra(EXTRA_TITLE, title)
             }
             ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, RecordingService::class.java).apply {
-                action = ACTION_STOP
-            }
-            context.startService(intent)
+            context.startService(stopIntent(context))
+        }
+
+        private fun stopIntent(context: Context) = Intent(context, RecordingService::class.java).apply {
+            action = ACTION_STOP
         }
     }
 }

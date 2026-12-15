@@ -3,12 +3,13 @@ package com.github.meetingrecorder.ui.main
 import android.app.Application
 import android.net.Uri
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.meetingrecorder.R
-import com.github.meetingrecorder.audio.RecordingPhase
+import com.github.meetingrecorder.audio.RecorderStatus
 import com.github.meetingrecorder.audio.RecordingService
 import com.github.meetingrecorder.data.Config
 import com.github.meetingrecorder.data.MeetingMeta
@@ -22,7 +23,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -64,6 +64,28 @@ class MainViewModel(
     // discardResults() must not delete the directory in this case.
     private var isInPlace: Boolean = false
 
+    // SystemClock.elapsedRealtime() when the shown recording started; the timer derives from it.
+    private var recordingStartedAt: Long = 0
+
+    // Set once the shown recording's stop is being handled, so it is handled only once.
+    private var stopping: Boolean = false
+
+    init {
+        // The service owns the recording; follow it, so a recreated ViewModel shows a recording in
+        // progress and a stop from the notification is handled like the Stop button. Declared after
+        // the properties above: viewModelScope dispatches immediately.
+        viewModelScope.launch {
+            RecordingService.status.collect { status ->
+                val showingRecording = _state.value is RecordingState.Recording && !stopping
+                when (reactToServiceStatus(status.phase, showingRecording, _state.value == RecordingState.Ready)) {
+                    StatusReaction.ADOPT_RECORDING -> adoptRecording(status)
+                    StatusReaction.HANDLE_STOP -> handleStop(status)
+                    StatusReaction.NONE -> Unit
+                }
+            }
+        }
+    }
+
     fun hasApiKey(): Boolean = config.apiKey.isNotBlank()
 
     fun startRecording(title: String?) {
@@ -91,7 +113,7 @@ class MainViewModel(
             currentMeetingDir = meetingDir
 
             try {
-                RecordingService.start(app, meetingDir, config.audioQuality.bitrate)
+                RecordingService.start(app, meetingDir, config.audioQuality.bitrate, title)
             } catch (e: Exception) {
                 lockFile = null
                 currentMeetingDir = null
@@ -103,20 +125,49 @@ class MainViewModel(
                 return@launch
             }
 
-            _state.value = RecordingState.Recording(0)
-            timerJob = viewModelScope.launch {
-                while (true) {
-                    delay(1_000)
-                    durationSeconds++
-                    _state.value = RecordingState.Recording(durationSeconds)
-                }
+            stopping = false
+            startTimer(SystemClock.elapsedRealtime())
+        }
+    }
+
+    /** A recording this ViewModel didn't start (it was recreated mid-recording): show it. */
+    private fun adoptRecording(status: RecorderStatus) {
+        val dir = status.outputPath?.let { File(it).parentFile } ?: return
+        currentMeetingDir = dir
+        lockFile = File(dir, ".recording")
+        currentTitle = status.title
+        stopping = false
+        startTimer(status.startedAtMillis)
+    }
+
+    private fun startTimer(startedAt: Long) {
+        recordingStartedAt = startedAt
+        timerJob?.cancel()
+        timerJob = viewModelScope.launch {
+            while (true) {
+                durationSeconds = elapsedSecondsSince(startedAt)
+                _state.value = RecordingState.Recording(durationSeconds)
+                delay(1_000)
             }
         }
     }
 
+    private fun elapsedSecondsSince(startedAt: Long): Int = ((SystemClock.elapsedRealtime() - startedAt) / 1_000).toInt()
+
+    /**
+     * Ask the service to stop. Stopping is asynchronous: the service reports it through its status
+     * once the file is written, and [handleStop] takes it from there, the same as for the
+     * notification's Stop action.
+     */
     fun stopRecording() {
+        RecordingService.stop(app)
+    }
+
+    private fun handleStop(status: RecorderStatus) {
+        stopping = true
         timerJob?.cancel()
         timerJob = null
+        durationSeconds = elapsedSecondsSince(recordingStartedAt)
 
         val meetingDir = currentMeetingDir ?: run {
             _state.value = RecordingState.Error("No meeting directory")
@@ -124,13 +175,6 @@ class MainViewModel(
         }
 
         viewModelScope.launch {
-            // The recorder lives in the foreground service; stopping is asynchronous, so wait for
-            // the service to finish writing the file and report whether the mic was silenced.
-            RecordingService.stop(app)
-            val status = RecordingService.status.first {
-                it.phase == RecordingPhase.STOPPED || it.phase == RecordingPhase.FAILED
-            }
-
             val audioFile = File(meetingDir, "recording.m4a")
             val outcome = withContext(Dispatchers.IO) {
                 decideStopOutcome(
