@@ -25,7 +25,7 @@ import gi
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, Gio, GLib
 
-from .tray_model import assign_menu_ids, build_menu_model, icon_for_state
+from .tray_model import IconSignaller, assign_menu_ids, build_menu_model, icon_for_state
 
 logger = logging.getLogger(__name__)
 
@@ -217,7 +217,12 @@ class TrayIcon:
         self._on_command = on_command
         self._recording_state = "idle"
         self._jobs: list = []
-        self._icon_name = icon_for_state("idle", [])
+        self._icon = IconSignaller(
+            icon_for_state("idle", []),
+            emit=lambda: self._emit_signal(_ITEM_PATH, _ITEM_IFACE, "NewIcon", None),
+            schedule=lambda ms, fn: GLib.timeout_add(ms, lambda: fn() or False),
+            cancel=GLib.source_remove,
+        )
 
         # Menu state: materialised item list + a monotonically increasing
         # revision the host watches via LayoutUpdated. ``_next_menu_id`` never
@@ -248,10 +253,9 @@ class TrayIcon:
     def update(self, recording_state: str, jobs: list) -> None:
         self._recording_state = recording_state
         self._jobs = jobs
-        self._icon_name = icon_for_state(recording_state, jobs)
+        self._icon.set_icon(icon_for_state(recording_state, jobs))
         self._menu_items = self._materialize_menu()
         self._revision += 1
-        self._emit_signal(_ITEM_PATH, _ITEM_IFACE, "NewIcon", None)
         self._emit_signal(
             _MENU_PATH,
             _MENU_IFACE,
@@ -346,7 +350,7 @@ class TrayIcon:
     # ------------------------------------------------------------------
 
     def _sni_get_property(self, _conn, _sender, _path, _iface, prop):
-        pixmaps = _load_icon_pixmaps(self._icon_name)
+        pixmaps = _load_icon_pixmaps(self._icon.name)
         # Prefer the ARGB pixmaps and send an empty IconName: several SNI hosts
         # (notably the GNOME AppIndicator extension) prefer IconName and, when it
         # fails to resolve in the icon theme — which it won't when running from
@@ -360,7 +364,7 @@ class TrayIcon:
             "Title": GLib.Variant("s", "Meeting Recorder"),
             "Status": GLib.Variant("s", "Active"),
             "WindowId": GLib.Variant("u", 0),
-            "IconName": GLib.Variant("s", "" if pixmaps else self._icon_name),
+            "IconName": GLib.Variant("s", "" if pixmaps else self._icon.name),
             "IconPixmap": GLib.Variant("a(iiay)", pixmaps),
             "IconThemePath": GLib.Variant("s", ""),
             "ItemIsMenu": GLib.Variant("b", False),
