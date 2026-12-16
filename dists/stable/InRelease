@@ -5,44 +5,44 @@ Origin: Meeting Recorder
 Label: Meeting Recorder
 Suite: stable
 Codename: stable
-Date: Wed, 16 Dec 2026 14:06:00 UTC
+Date: Wed, 16 Dec 2026 14:35:07 UTC
 Architectures: amd64 arm64
 Components: main
 Description: Meeting Recorder APT repository
 MD5Sum:
- 5aba4ddedfc70a4df9e93f533a996fae 823 main/binary-amd64/Packages
- ee61cc52672d7c5443d6643d1ad1d34c 536 main/binary-amd64/Packages.gz
+ b775be6895f9c065e1506723733e38f7 823 main/binary-amd64/Packages
+ 8f5c645ada487d6e2f8733751e17d305 533 main/binary-amd64/Packages.gz
  17d185771c71cb5d97cc0e53538eb589 130 main/binary-amd64/Release
- 5aba4ddedfc70a4df9e93f533a996fae 823 main/binary-arm64/Packages
- ee61cc52672d7c5443d6643d1ad1d34c 536 main/binary-arm64/Packages.gz
+ b775be6895f9c065e1506723733e38f7 823 main/binary-arm64/Packages
+ 8f5c645ada487d6e2f8733751e17d305 533 main/binary-arm64/Packages.gz
  f6ec9ac683f5bfd22513003b99ad879d 130 main/binary-arm64/Release
 SHA1:
- c3700f52b65fc65c7bc14d2e1ec4dc701fd94bb8 823 main/binary-amd64/Packages
- 69c928d13c11f3cb9c818c39eb4a2831f23f2bb6 536 main/binary-amd64/Packages.gz
+ b517f8591269c21f76b408fbbfb51c8941c91bb4 823 main/binary-amd64/Packages
+ 2a16234afc08ab7e327bf758100ff360f0bc545d 533 main/binary-amd64/Packages.gz
  6d96455003a8d856ac1ed26320b011ccbb3e3102 130 main/binary-amd64/Release
- c3700f52b65fc65c7bc14d2e1ec4dc701fd94bb8 823 main/binary-arm64/Packages
- 69c928d13c11f3cb9c818c39eb4a2831f23f2bb6 536 main/binary-arm64/Packages.gz
+ b517f8591269c21f76b408fbbfb51c8941c91bb4 823 main/binary-arm64/Packages
+ 2a16234afc08ab7e327bf758100ff360f0bc545d 533 main/binary-arm64/Packages.gz
  b788cfecc5647cc5674ea0be2c092ef7aac9c1f1 130 main/binary-arm64/Release
 SHA256:
- 9e41e63d7035ddcbedd69bda723260d80dfe61f6d6941e053fabf12101e97c50 823 main/binary-amd64/Packages
- 2566b241bf9e5e7822b347da752dc8966816341be57fe9b7d80fe08b1d5b11df 536 main/binary-amd64/Packages.gz
+ b7a40a54a03fcf774dc84e579f5378ea688a8cc806b5b5e7b57cca5bbfc7a60a 823 main/binary-amd64/Packages
+ ff8c680faffd163b73bf6433798b091d3476b47d02302fb1c8b97096428949d7 533 main/binary-amd64/Packages.gz
  cb47744016fef55a364c52a4cbab776a3fcc31238d729cc091ba4aa1ed558c29 130 main/binary-amd64/Release
- 9e41e63d7035ddcbedd69bda723260d80dfe61f6d6941e053fabf12101e97c50 823 main/binary-arm64/Packages
- 2566b241bf9e5e7822b347da752dc8966816341be57fe9b7d80fe08b1d5b11df 536 main/binary-arm64/Packages.gz
+ b7a40a54a03fcf774dc84e579f5378ea688a8cc806b5b5e7b57cca5bbfc7a60a 823 main/binary-arm64/Packages
+ ff8c680faffd163b73bf6433798b091d3476b47d02302fb1c8b97096428949d7 533 main/binary-arm64/Packages.gz
  33bed45baa993b3c53cae5c6913ef5c9eb7f49801ae12922eb4113d3b821169a 130 main/binary-arm64/Release
 -----BEGIN PGP SIGNATURE-----
 
-iQIzBAEBCgAdFiEEHfjTLFriB1Wucq4B6cV3Y7Q498QFAmsimsgACgkQ6cV3Y7Q4
-98RKtg//eOJ5bu7SCJGf5W3/NNl18QFfA/qLDGYIZsuH00WO2MHLLxwmoB/PoYxP
-4UNzSFQFoLS2EzpQUd1UmPc+QEtbN0KqIDuc7ksHX6tMAHBbkhbnNaLbAMX+XqSQ
-coeLiCIA2OX25nqX3Zn07mxSNGMpZH0AMYtdyZRxCRpe+vY1euzW1XZTonNySHP6
-7wMSRyr2LVBJx5u12VrXrF62IFPIeAKz3060pxmeKzQLEO3Yf45H/6ci2hzqyVz6
-q/zynr6z20s/AlSTBmsjYxWjzoCIeGfx4JvgdHeO7OQX8HRJvD621aFCISJtyc7y
-zy7CbjIromsmdp8DJxDfhjqB9n7RJ7Vno0DEIN/UkVMPibAQYe/0mk0dJWzuG/Q5
-xFg2JBhq0Spcx6Gwc1SNnutXrvqo6AXqF2mAZg1Pq4mQb8Marrig9HkdOPrRXIpZ
-mvG3443Ea8MGUko3CEyTOKHq2FlLG0DXC+nOB4WLxrg3qLZ7JWwbFmVUK0N5WaYb
-EltX7Tn2YElrMFwGn7+0ofxhqAxtzWxGcUyQ4C2Xe+mntgLDQTtkgT+Lo6n1fQcZ
-vRoIqysJl3LecEbxVoyIkH7Mv2dv0ItRsjwhPtt1wmzdge7kafcKuwzIjPhwyiHI
-znnmhh+fW4odVNSPTTudrGJrQfozgONy2DVXcVV8aFgqiblmcPU=
-=ldEd
+iQIzBAEBCgAdFiEEHfjTLFriB1Wucq4B6cV3Y7Q498QFAmsioZsACgkQ6cV3Y7Q4
+98SUYBAAxfp4KcFaYdd+M6yIDRuW7DT0aWOdQUw2E/0A/qHI9/dtZpB4VI6Zi7cw
+v7ztkapeEEvqtfAh1r7JH9N693f02OC+eqBBhEJMpflNuunWTVwFGJQ7Rk4+dv42
+E09UMG68f+m567E+pbpDAeVFR7bnp1PS9MXKoaL0oRMz73Jc5KJpzWMqmXsRaOB4
+VyWAkWebVT9xsn8N1SX7DiVgYDKAyXIA0ULObQFC2e+E3TnOS3SF85005CJo3Huf
+JK/0M8YsidqMT6lBXh3DywNwm3F0VgMdE97hTBT+Ccg9jzuBrBOezuk56pGYkXWX
+dFtY1TSo6p1rV+9keibH/2GmlJRAS/c+TsbIFYmfmqCxjrUbTxdMQhLRoyxxKLxQ
+27eUn2i5+aEkt+9lWHrSlB36Hb4JGBdHbYwRxNenY4OaTVs9hW9NCSwpm+LjEyL1
+NxqcDI+SCUchjtD59MLax9FTiFxRvIvByJrEeqNSpcPKXx0hwj3FuMvcQeHu8BFO
+HGuDM2wfs6xBsU4+ktxXEo4bdzXaGVUX4Ht7GPAxq0gFXmKgjLgJUcFgjPhZ5YSV
+Wfx48tLEneHXCLvpHz5h1fIPZDgBPWXK1q5ZHdZuhoYauGG3SfHXZP+mL7QhjmfM
+q6IzThPqYPDobYMn71EBBQSCTFoZ41BtNTbly/UzIhxTZzQ8dio=
+=A8rb
 -----END PGP SIGNATURE-----

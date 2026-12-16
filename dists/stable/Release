@@ -2,28 +2,28 @@ Origin: Meeting Recorder
 Label: Meeting Recorder
 Suite: stable
 Codename: stable
-Date: Wed, 16 Dec 2026 14:06:00 UTC
+Date: Wed, 16 Dec 2026 14:35:07 UTC
 Architectures: amd64 arm64
 Components: main
 Description: Meeting Recorder APT repository
 MD5Sum:
- 5aba4ddedfc70a4df9e93f533a996fae 823 main/binary-amd64/Packages
- ee61cc52672d7c5443d6643d1ad1d34c 536 main/binary-amd64/Packages.gz
+ b775be6895f9c065e1506723733e38f7 823 main/binary-amd64/Packages
+ 8f5c645ada487d6e2f8733751e17d305 533 main/binary-amd64/Packages.gz
  17d185771c71cb5d97cc0e53538eb589 130 main/binary-amd64/Release
- 5aba4ddedfc70a4df9e93f533a996fae 823 main/binary-arm64/Packages
- ee61cc52672d7c5443d6643d1ad1d34c 536 main/binary-arm64/Packages.gz
+ b775be6895f9c065e1506723733e38f7 823 main/binary-arm64/Packages
+ 8f5c645ada487d6e2f8733751e17d305 533 main/binary-arm64/Packages.gz
  f6ec9ac683f5bfd22513003b99ad879d 130 main/binary-arm64/Release
 SHA1:
- c3700f52b65fc65c7bc14d2e1ec4dc701fd94bb8 823 main/binary-amd64/Packages
- 69c928d13c11f3cb9c818c39eb4a2831f23f2bb6 536 main/binary-amd64/Packages.gz
+ b517f8591269c21f76b408fbbfb51c8941c91bb4 823 main/binary-amd64/Packages
+ 2a16234afc08ab7e327bf758100ff360f0bc545d 533 main/binary-amd64/Packages.gz
  6d96455003a8d856ac1ed26320b011ccbb3e3102 130 main/binary-amd64/Release
- c3700f52b65fc65c7bc14d2e1ec4dc701fd94bb8 823 main/binary-arm64/Packages
- 69c928d13c11f3cb9c818c39eb4a2831f23f2bb6 536 main/binary-arm64/Packages.gz
+ b517f8591269c21f76b408fbbfb51c8941c91bb4 823 main/binary-arm64/Packages
+ 2a16234afc08ab7e327bf758100ff360f0bc545d 533 main/binary-arm64/Packages.gz
  b788cfecc5647cc5674ea0be2c092ef7aac9c1f1 130 main/binary-arm64/Release
 SHA256:
- 9e41e63d7035ddcbedd69bda723260d80dfe61f6d6941e053fabf12101e97c50 823 main/binary-amd64/Packages
- 2566b241bf9e5e7822b347da752dc8966816341be57fe9b7d80fe08b1d5b11df 536 main/binary-amd64/Packages.gz
+ b7a40a54a03fcf774dc84e579f5378ea688a8cc806b5b5e7b57cca5bbfc7a60a 823 main/binary-amd64/Packages
+ ff8c680faffd163b73bf6433798b091d3476b47d02302fb1c8b97096428949d7 533 main/binary-amd64/Packages.gz
  cb47744016fef55a364c52a4cbab776a3fcc31238d729cc091ba4aa1ed558c29 130 main/binary-amd64/Release
- 9e41e63d7035ddcbedd69bda723260d80dfe61f6d6941e053fabf12101e97c50 823 main/binary-arm64/Packages
- 2566b241bf9e5e7822b347da752dc8966816341be57fe9b7d80fe08b1d5b11df 536 main/binary-arm64/Packages.gz
+ b7a40a54a03fcf774dc84e579f5378ea688a8cc806b5b5e7b57cca5bbfc7a60a 823 main/binary-arm64/Packages
+ ff8c680faffd163b73bf6433798b091d3476b47d02302fb1c8b97096428949d7 533 main/binary-arm64/Packages.gz
  33bed45baa993b3c53cae5c6913ef5c9eb7f49801ae12922eb4113d3b821169a 130 main/binary-arm64/Release
