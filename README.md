@@ -35,14 +35,13 @@ Each recording session creates a folder:
 
 ```
 ~/meetings/
-└── 2026/
-    └── March/
-        └── 04/
-            └── 14-30_Standup/
-                ├── recording.mp3
-                ├── transcript.md
-                └── notes.md
+└── 2026-03-04_14-30_Standup/
+    ├── recording.mp3
+    ├── transcript.md
+    └── notes.md
 ```
+
+While a recording is in progress its folder holds a `.recording` lock and the audio as one or more `recording_segNNN.mp3` segments (one per pause), and the Library hides it. If the app quits unexpectedly mid-recording, the segments are joined into `recording.mp3` the next time it starts, and you are notified so you can process the meeting from the Library.
 
 Folders processed by this version also contain `usage.json`, a record of every AI call made for that meeting (see [AI Usage and Cost](#ai-usage-and-cost)).
 
@@ -326,9 +325,11 @@ Note: transcription prompts apply to Gemini only — the local Whisper and whisp
 
 1. Click **Record (Headphones)** or **Record (Speaker)** to start
 2. The timer shows elapsed recording time; **Pause** / **Resume** as needed
-3. Click **Stop** — a 5-second countdown begins (click **Cancel** to abort)
-4. After 5 seconds, transcription starts automatically
+3. Click **Stop**. The recording is saved and a job for it appears under Background Jobs; you can start the next recording right away
+4. Transcription and summarization run in that job. With **Processing countdown** enabled (Settings -> General), the job first counts down 5 seconds, and its **Cancel** button keeps the audio without processing it
 5. When done, links to the transcript and notes files appear in the window
+
+If the audio device disappears mid-recording (for example a headset is unplugged), recording stops with an error and the audio captured so far is kept and processed.
 
 ### AI Usage and Cost
 
@@ -377,7 +378,7 @@ error.log  — WARNING and above
 
 ### Features
 
-- **Record** microphone audio (AAC/M4A) at a configurable quality, captured in a foreground service that survives brief interruptions
+- **Record** microphone audio (AAC/M4A) at a configurable quality, captured in a foreground service that survives brief interruptions; stop it from the app or from the recording notification's **Stop** action
 - **Transcribe** with Google Gemini
 - **Summarize** into structured Markdown notes with Google Gemini
 - **Auto-title** — generates a meeting title from the notes when none is provided
@@ -402,17 +403,14 @@ Download `meeting-recorder-android-*.apk` from the [Releases](../../releases) pa
 
 ### Output Structure
 
-Recordings are saved to `Documents/Meetings/` on external storage, in the same dated hierarchy as the Linux app:
+Recordings are saved to `Documents/Meetings/` on external storage, in the same folder layout as the Linux app:
 
 ```
 Documents/Meetings/
-└── 2026/
-    └── March/
-        └── 04/
-            └── 14-30_Standup/
-                ├── recording.m4a
-                ├── transcript.md
-                └── notes.md
+└── 2026-03-04_14-30_Standup/
+    ├── recording.m4a
+    ├── transcript.md
+    └── notes.md
 ```
 
 ### First-Time Setup

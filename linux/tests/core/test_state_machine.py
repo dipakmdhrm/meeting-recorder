@@ -11,12 +11,9 @@ class TestLegalTransitions:
         [
             (State.IDLE, State.RECORDING),
             (State.RECORDING, State.PAUSED),
-            (State.RECORDING, State.COUNTDOWN),
             (State.RECORDING, State.IDLE),
             (State.PAUSED, State.RECORDING),
-            (State.PAUSED, State.COUNTDOWN),
             (State.PAUSED, State.IDLE),
-            (State.COUNTDOWN, State.IDLE),
         ],
     )
     def test_allowed(self, current, new):
@@ -33,9 +30,6 @@ class TestIllegalTransitions:
         ("current", "new"),
         [
             (State.IDLE, State.PAUSED),  # can't pause without recording
-            (State.IDLE, State.COUNTDOWN),  # countdown only follows a stop
-            (State.COUNTDOWN, State.RECORDING),  # must return to idle first
-            (State.COUNTDOWN, State.PAUSED),
         ],
     )
     def test_rejected(self, current, new):

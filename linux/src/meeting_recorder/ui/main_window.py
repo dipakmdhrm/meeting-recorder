@@ -261,6 +261,8 @@ class MainWindow(Adw.ApplicationWindow):
             self._append_stop_cancel_buttons()
 
         elif state == "countdown":
+            # Only sent by daemons from before the countdown became a job row;
+            # an upgrade can pair this window with such a daemon until relogin.
             self._status_label.set_text(snap.status or "")
             self._title_entry.set_sensitive(False)
             self._output_box.set_visible(False)

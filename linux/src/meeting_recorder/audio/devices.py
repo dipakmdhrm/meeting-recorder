@@ -53,19 +53,3 @@ def get_monitor_source(sink_name: str) -> str:
     that sink — no loopback module or system configuration required.
     """
     return f"{sink_name}.monitor"
-
-
-def validate_devices() -> tuple[bool, str]:
-    """
-    Validate that required audio devices exist.
-    Returns (ok, error_message).
-    """
-    mic = get_default_source()
-    if not mic:
-        return False, "No microphone (audio source) found."
-
-    sink = get_default_sink()
-    if not sink:
-        return False, "No audio output device (sink) found."
-
-    return True, ""
