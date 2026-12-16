@@ -245,13 +245,19 @@ class TrayIcon:
     # Public API
     # ------------------------------------------------------------------
 
-    def update(self, recording_state: str, jobs: list) -> None:
+    def update(self, recording_state: str, jobs: list, saving: bool = False) -> None:
         self._recording_state = recording_state
         self._jobs = jobs
-        self._icon_name = icon_for_state(recording_state, jobs)
         self._menu_items = self._materialize_menu()
         self._revision += 1
-        self._emit_signal(_ITEM_PATH, _ITEM_IFACE, "NewIcon", None)
+        icon_name = icon_for_state(recording_state, jobs, saving)
+        # NewIcon only on a real change: the GNOME AppIndicator extension drops a
+        # NewIcon that arrives while it is still refreshing from the previous one
+        # (~100 ms), so emitting on every job status line got the final "job
+        # done" change lost and left the processing icon stuck.
+        if icon_name != self._icon_name:
+            self._icon_name = icon_name
+            self._emit_signal(_ITEM_PATH, _ITEM_IFACE, "NewIcon", None)
         self._emit_signal(
             _MENU_PATH,
             _MENU_IFACE,

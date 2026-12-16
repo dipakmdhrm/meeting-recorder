@@ -34,6 +34,14 @@ class TestIconForState:
     def test_idle_no_jobs(self):
         assert icon_for_state("idle", []) == "meeting-recorder"
 
+    def test_saving_shows_processing(self):
+        # Stop -> saving -> job: no idle flash between recording and processing.
+        assert icon_for_state("idle", [], saving=True) == "meeting-recorder-processing"
+
+    def test_recording_wins_over_saving(self):
+        # A new recording can start while the previous one is still being saved.
+        assert icon_for_state("recording", [], saving=True) == "meeting-recorder-recording"
+
 
 class TestBuildMenuModel:
     def test_idle_controls(self):

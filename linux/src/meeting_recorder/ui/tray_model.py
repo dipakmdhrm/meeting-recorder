@@ -9,10 +9,14 @@ StatusNotifierItem wiring that consumes these lives in ``tray.py``.
 from __future__ import annotations
 
 
-def icon_for_state(recording_state: str, jobs: list) -> str:
+def icon_for_state(recording_state: str, jobs: list, saving: bool = False) -> str:
     """Return the bundled icon basename for the current state.
 
-    Priority: recording > paused > jobs processing > idle. The returned name is
+    Priority: recording > paused > saving or jobs processing > idle. A stopped
+    recording is still being written (``saving``) before its job exists; showing
+    processing for that gap makes stop a single icon change instead of a brief
+    flash of idle, which the GNOME AppIndicator extension could drop (see
+    ``TrayIcon.update``). The returned name is
     both the StatusNotifierItem ``IconName`` and the basename ``tray.py`` uses to
     locate the matching ``assets/tray/<name>-<size>.png`` pixmaps.
     """
@@ -20,7 +24,7 @@ def icon_for_state(recording_state: str, jobs: list) -> str:
         return "meeting-recorder-recording"
     if recording_state == "paused":
         return "meeting-recorder-paused"
-    if jobs:
+    if saving or jobs:
         return "meeting-recorder-processing"
     return "meeting-recorder"
 

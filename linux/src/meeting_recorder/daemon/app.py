@@ -180,7 +180,7 @@ class Daemon:
                 for j in self._engine.processing_jobs()
             ]
             try:
-                self._tray.update(self._engine.state_name(), jobs)
+                self._tray.update(self._engine.state_name(), jobs, self._engine.saving)
             except Exception:
                 logger.debug("Tray update failed", exc_info=True)
         self._service.emit_snapshot()
