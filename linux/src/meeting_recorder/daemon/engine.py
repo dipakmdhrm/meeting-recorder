@@ -127,6 +127,10 @@ class Engine:
     def state(self) -> State:
         return self._controller.state
 
+    @property
+    def saving(self) -> bool:
+        return self._controller.saving
+
     def state_name(self) -> str:
         return _STATE_NAMES.get(self._controller.state, "idle")
 

@@ -9,12 +9,7 @@ The helpers live in ``tray_model`` (gi-free) so this test runs without PyGObject
 — the CI test environment installs only pytest.
 """
 
-from meeting_recorder.ui.tray_model import (
-    IconSignaller,
-    assign_menu_ids,
-    build_menu_model,
-    icon_for_state,
-)
+from meeting_recorder.ui.tray_model import assign_menu_ids, build_menu_model, icon_for_state
 
 
 def _labels(items):
@@ -38,6 +33,14 @@ class TestIconForState:
 
     def test_idle_no_jobs(self):
         assert icon_for_state("idle", []) == "meeting-recorder"
+
+    def test_saving_shows_processing(self):
+        # Stop -> saving -> job: no idle flash between recording and processing.
+        assert icon_for_state("idle", [], saving=True) == "meeting-recorder-processing"
+
+    def test_recording_wins_over_saving(self):
+        # A new recording can start while the previous one is still being saved.
+        assert icon_for_state("recording", [], saving=True) == "meeting-recorder-recording"
 
 
 class TestBuildMenuModel:
@@ -115,81 +118,3 @@ class TestAssignMenuIds:
             assert new_nxt > nxt
             seen |= ids
             nxt = new_nxt
-
-
-class _FakeTimers:
-    def __init__(self):
-        self.pending = {}
-        self._next = 0
-
-    def schedule(self, ms, fn):
-        self._next += 1
-        self.pending[self._next] = (ms, fn)
-        return self._next
-
-    def cancel(self, handle):
-        del self.pending[handle]
-
-    def fire_all(self):
-        pending, self.pending = self.pending, {}
-        for _ms, fn in pending.values():
-            fn()
-
-
-class TestIconSignaller:
-    def _make(self):
-        emitted = []
-        timers = _FakeTimers()
-        sig = IconSignaller(
-            "meeting-recorder",
-            emit=lambda: emitted.append(sig.name),
-            schedule=timers.schedule,
-            cancel=timers.cancel,
-            resend_ms=500,
-        )
-        return sig, emitted, timers
-
-    def test_unchanged_icon_emits_nothing(self):
-        # Job status updates re-render the tray with the same icon; emitting
-        # NewIcon for each kept the host busy and made it drop the final change.
-        sig, emitted, timers = self._make()
-        sig.set_icon("meeting-recorder-processing")
-        timers.fire_all()
-        emitted.clear()
-        for _ in range(5):
-            sig.set_icon("meeting-recorder-processing")
-        assert emitted == []
-        assert timers.pending == {}
-
-    def test_change_emits_and_resends_once(self):
-        sig, emitted, timers = self._make()
-        sig.set_icon("meeting-recorder-processing")
-        assert emitted == ["meeting-recorder-processing"]
-        assert [ms for ms, _ in timers.pending.values()] == [500]
-        timers.fire_all()
-        assert emitted == ["meeting-recorder-processing"] * 2
-        assert timers.pending == {}
-
-    def test_processing_back_to_idle_is_signalled(self):
-        sig, emitted, timers = self._make()
-        sig.set_icon("meeting-recorder-processing")
-        timers.fire_all()
-        sig.set_icon("meeting-recorder")
-        assert sig.name == "meeting-recorder"
-        assert emitted[-1] == "meeting-recorder"
-        timers.fire_all()
-        assert emitted[-2:] == ["meeting-recorder", "meeting-recorder"]
-
-    def test_newer_change_supersedes_pending_resend(self):
-        # Stop -> idle -> processing within milliseconds: only the latest icon
-        # gets the delayed resend.
-        sig, emitted, timers = self._make()
-        sig.set_icon("meeting-recorder-recording")
-        sig.set_icon("meeting-recorder-processing")
-        assert len(timers.pending) == 1
-        timers.fire_all()
-        assert emitted == [
-            "meeting-recorder-recording",
-            "meeting-recorder-processing",
-            "meeting-recorder-processing",
-        ]

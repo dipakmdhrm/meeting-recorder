@@ -8,62 +8,15 @@ StatusNotifierItem wiring that consumes these lives in ``tray.py``.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 
-# Delay before repeating a NewIcon, chosen to land after the host's refresh
-# window (see IconSignaller).
-ICON_RESEND_MS = 500
-
-
-class IconSignaller:
-    """Tracks the tray icon and decides when to emit ``NewIcon``.
-
-    The GNOME AppIndicator extension drops a ``NewIcon`` that arrives while it is
-    still refreshing after the previous one (~100 ms: a 30 ms batch, the property
-    fetch, a 60 ms emit delay), and nothing redelivers it. Emitting on every
-    engine change (each job status line) kept that window open, so the final
-    "job done" change was lost and the processing icon stuck. So: emit only when
-    the icon actually changes, and repeat it once after ``resend_ms`` in case two
-    real changes landed close together. A newer change supersedes the pending
-    repeat.
-
-    ``schedule(ms, fn)`` runs ``fn`` once after ``ms`` and returns a handle for
-    ``cancel(handle)``; injected so this stays GLib-free and testable.
-    """
-
-    def __init__(
-        self,
-        initial: str,
-        emit: Callable[[], None],
-        schedule: Callable[[int, Callable[[], None]], object],
-        cancel: Callable[[object], None],
-        resend_ms: int = ICON_RESEND_MS,
-    ) -> None:
-        self.name = initial
-        self._emit = emit
-        self._schedule = schedule
-        self._cancel = cancel
-        self._resend_ms = resend_ms
-        self._pending: object | None = None
-
-    def set_icon(self, name: str) -> None:
-        if name == self.name:
-            return
-        self.name = name
-        self._emit()
-        if self._pending is not None:
-            self._cancel(self._pending)
-        self._pending = self._schedule(self._resend_ms, self._resend)
-
-    def _resend(self) -> None:
-        self._pending = None
-        self._emit()
-
-
-def icon_for_state(recording_state: str, jobs: list) -> str:
+def icon_for_state(recording_state: str, jobs: list, saving: bool = False) -> str:
     """Return the bundled icon basename for the current state.
 
-    Priority: recording > paused > jobs processing > idle. The returned name is
+    Priority: recording > paused > saving or jobs processing > idle. A stopped
+    recording is still being written (``saving``) before its job exists; showing
+    processing for that gap makes stop a single icon change instead of a brief
+    flash of idle, which the GNOME AppIndicator extension could drop (see
+    ``TrayIcon.update``). The returned name is
     both the StatusNotifierItem ``IconName`` and the basename ``tray.py`` uses to
     locate the matching ``assets/tray/<name>-<size>.png`` pixmaps.
     """
@@ -71,7 +24,7 @@ def icon_for_state(recording_state: str, jobs: list) -> str:
         return "meeting-recorder-recording"
     if recording_state == "paused":
         return "meeting-recorder-paused"
-    if jobs:
+    if saving or jobs:
         return "meeting-recorder-processing"
     return "meeting-recorder"
 
