@@ -5,7 +5,7 @@ Wraps the ``io.github.dipakmdhrm.MeetingRecorder.Engine`` D-Bus interface: the
 window issues commands with ``call(method, *args)`` (fire-and-forget) or
 ``call_value`` (synchronous, for the few methods that return a value), and
 receives state as ``SnapshotChanged`` (and Error/Output/OpenUseExisting/
-PresentWindow) signals.
+PresentWindow/ShowLibrary) signals.
 
 GTK-free itself (``Gio``/``GLib`` only); it is constructed by ``window_app.py``
 and handed to ``MainWindow``. Not unit-tested — it needs a live bus and the
@@ -33,6 +33,7 @@ class EngineProxy:
         on_output: Callable[[str], None],
         on_open_use_existing: Callable[[], None],
         on_present: Callable[[], None],
+        on_show_library: Callable[[], None] = lambda: None,
         on_daemon_gone: Callable[[], None] = lambda: None,
     ) -> None:
         self._on_snapshot = on_snapshot
@@ -40,6 +41,7 @@ class EngineProxy:
         self._on_output = on_output
         self._on_open_use_existing = on_open_use_existing
         self._on_present = on_present
+        self._on_show_library = on_show_library
         self._on_daemon_gone = on_daemon_gone
         # Install signals go to whatever Settings/Models page is currently open;
         # it (un)registers itself here since it is created and destroyed on demand.
@@ -95,6 +97,8 @@ class EngineProxy:
             self._on_open_use_existing()
         elif signal_name == "PresentWindow":
             self._on_present()
+        elif signal_name == "ShowLibrary":
+            self._on_show_library()
         elif signal_name == "InstallProgress":
             key, text = params.unpack()
             for listener in list(self._install_listeners):
