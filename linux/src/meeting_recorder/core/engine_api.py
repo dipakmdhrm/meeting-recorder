@@ -54,6 +54,8 @@ SIGNALS: dict[str, str] = {
     "Output": "s",
     "OpenUseExisting": "",
     "PresentWindow": "",
+    # Show the Library page (a window from before this signal ignores it).
+    "ShowLibrary": "",
     "InstallProgress": "ss",
     "InstallFinished": "sbs",
 }

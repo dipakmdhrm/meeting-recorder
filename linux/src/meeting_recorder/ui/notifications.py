@@ -1,12 +1,17 @@
 """
-Provides a simple wrapper around 'notify-send' (libnotify) to display desktop notifications. This
-is used to inform the user when a call is detected or when a recording's processing is complete.
+A wrapper around 'notify-send' (libnotify), kept only for daemons from earlier versions.
+
+The daemon now notifies over D-Bus itself (``daemon/notifier.py``). A daemon still running from
+before an upgrade imports this module lazily from the new code on disk, so it must stay with the
+same signature.
 """
 
 from __future__ import annotations
 
 import logging
 import subprocess
+
+from ..config.defaults import APP_ID
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +29,8 @@ def notify(
         app_name,
         "--icon",
         icon,
+        # Lets GNOME Shell group the notifications under the app.
+        f"--hint=string:desktop-entry:{APP_ID}",
         summary,
     ]
     if body:

@@ -25,6 +25,8 @@ PROCESS_FLAG = "--process"
 INSTALL_FLAG = "--install"
 # With --process: generate a title for an existing meeting folder.
 TITLE_FLAG = "--title"
+# With --window: open on the Library page.
+LIBRARY_FLAG = "--library"
 
 
 def resolve_run_mode(argv: Sequence[str]) -> str:

@@ -84,8 +84,11 @@ class Engine:
         controller_factory: Callable[..., RecordingController] | None = None,
         processor_launcher: object | None = None,
         schedule_tick: Callable[[int, Callable[[], bool]], None] | None = None,
+        on_job_complete: Callable[[Job], None] | None = None,
     ) -> None:
         self._on_change = on_change
+        # Fired once a job's transcript/notes are written; the daemon notifies.
+        self._on_job_complete = on_job_complete
         self._on_error_cb = on_error
         self._on_output = on_output
         self._schedule_tick = schedule_tick or _glib_schedule_tick
@@ -419,7 +422,11 @@ class Engine:
         self._job_manager.mark_done(job)
         self._job_status_text.pop(job.job_id, None)
         self._changed()
-        self._notify_complete(job)
+        if self._on_job_complete is not None:
+            try:
+                self._on_job_complete(job)
+            except Exception:  # a failed notification must not fail the job
+                logger.exception("Job completion listener failed")
 
     def _on_processing_error(self, job: Job, msg: str) -> None:
         self._processors.pop(job.job_id, None)
@@ -450,19 +457,6 @@ class Engine:
             if j.job_id == job_id:
                 return j
         return None
-
-    def _notify_complete(self, job: Job) -> None:
-        from ..ui.notifications import notify
-
-        body_parts = []
-        if job.transcript_path:
-            body_parts.append(str(job.transcript_path))
-        if job.notes_path:
-            body_parts.append(str(job.notes_path))
-        notify(
-            summary="Meeting Recorded",
-            body="\n".join(body_parts) if body_parts else "Processing complete.",
-        )
 
     def _emit_error(self, msg: str) -> None:
         logger.error("Engine error: %s", msg)

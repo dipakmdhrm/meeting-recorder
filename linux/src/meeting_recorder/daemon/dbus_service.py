@@ -5,7 +5,7 @@ Exposes ``io.github.dipakmdhrm.MeetingRecorder.Engine`` on the session bus.
 Method calls from the window process are routed through the
 ``core/engine_api`` handler table to the in-daemon ``Engine``;
 state changes are pushed back as ``SnapshotChanged`` signals (plus ``Error`` /
-``Output`` / ``OpenUseExisting`` / ``PresentWindow``). Also owns the single
+``Output`` / ``OpenUseExisting`` / ``PresentWindow`` / ``ShowLibrary``). Also owns the single
 window child: ``OpenWindow`` spawns it, or presents the one already running.
 
 This module is GTK-free (``Gio``/``GLib`` only) and is not unit-tested — it
@@ -29,6 +29,7 @@ from ..core.engine_api import (
     introspection_xml,
     method_handlers,
 )
+from ..core.run_mode import LIBRARY_FLAG, WINDOW_FLAG
 from .engine import Engine
 
 logger = logging.getLogger(__name__)
@@ -119,22 +120,33 @@ class EngineService:
     # Window supervision
     # ------------------------------------------------------------------
 
-    def open_window(self) -> None:
-        """Spawn the window, or present it if one is already running."""
-        if self._window_proc is not None:
-            self._emit_present()
-            return
-        self._spawn_window()
+    def open_window(self, library: bool = False, activation_token: str = "") -> None:
+        """Spawn the window, or present it if one is already running.
 
-    def _spawn_window(self) -> None:
+        ``library`` opens it on the Library page. ``activation_token`` (from a
+        notification click) lets a newly spawned window take focus on Wayland.
+        """
+        if self._window_proc is not None:
+            # PresentWindow first: a window from before ShowLibrary existed
+            # ignores that signal but still comes to the front.
+            self._emit_present()
+            if library:
+                self._emit("ShowLibrary", None)
+            return
+        self._spawn_window(library, activation_token)
+
+    def _spawn_window(self, library: bool, activation_token: str) -> None:
         # fork+exec a fresh interpreter — NEVER a bare fork (the daemon has
         # threads, D-Bus connections and a live ffmpeg child that must not be
         # inherited). Gio.Subprocess does fork+exec.
+        argv = [sys.executable, "-m", "meeting_recorder", WINDOW_FLAG]
+        if library:
+            argv.append(LIBRARY_FLAG)
+        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.NONE)
+        if activation_token:
+            launcher.setenv("XDG_ACTIVATION_TOKEN", activation_token, True)
         try:
-            proc = Gio.Subprocess.new(
-                [sys.executable, "-m", "meeting_recorder", "--window"],
-                Gio.SubprocessFlags.NONE,
-            )
+            proc = launcher.spawnv(argv)
             self._window_proc = proc
             proc.wait_async(None, self._on_window_exit)
         except GLib.Error as exc:

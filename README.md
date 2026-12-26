@@ -26,6 +26,7 @@ This repository is a monorepo with two independent apps — a Linux desktop appl
 - **Lightweight background daemon** — the app runs as a small GTK-free tray daemon, so recording, transcription, and model installs keep running in the background even with no window open. Closing the window returns to the tray; reopening (tray "Open" or the app icon) shows the current state (an in-progress model install still shows its progress).
 - **Low memory mode** — by default the window stays loaded in the background so reopening is instant; enable Low memory mode (Settings → General) to unload it on close instead, so the tray daemon idles at roughly a fifth of the memory at the cost of a brief delay when you reopen
 - **Call detection** — optionally monitor for active calls and get notified to start recording
+- **Actionable notifications**: start recording straight from the "Call Detected" notification (headphones or speaker mode), open the notes or the meeting folder from "Meeting Recorded", and jump to the Library from a recovered-recording notice. On GNOME they are grouped under Meeting Recorder instead of piling up one by one
 - **Start at system startup** — optionally launch the tray daemon automatically on login
 - **AI usage and cost**: every AI call is recorded per meeting with its tokens (or audio length for ElevenLabs, AssemblyAI and Soniox) and an estimated cost; the Library shows each meeting's total and a per-call breakdown, and finished jobs show what they cost
 

@@ -25,6 +25,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, Gtk
 
 from ..config.defaults import APP_ID
+from ..core.run_mode import LIBRARY_FLAG, WINDOW_FLAG
 from ..core.task_runner import TaskRunner
 from ..utils.logging_setup import setup_logging
 
@@ -32,13 +33,15 @@ logger = logging.getLogger(__name__)
 
 
 class WindowApp(Adw.Application):
-    def __init__(self) -> None:
+    def __init__(self, show_library: bool = False) -> None:
         super().__init__(
             application_id=APP_ID,
             flags=Gio.ApplicationFlags.NON_UNIQUE,
         )
         self.window = None
         self._proxy = None
+        # Spawned with --library (a notification's "Open Library"): open there.
+        self._show_library = show_library
         # All of this window's background work (disk I/O, status probes).
         self._runner = TaskRunner()
 
@@ -56,6 +59,10 @@ class WindowApp(Adw.Application):
     def do_activate(self) -> None:
         if self.window is None:
             self._create_window()
+        if self._show_library:
+            self._show_library = False
+            self.window.show_library()
+            return
         self.window.present_window()
 
     def _create_window(self) -> None:
@@ -68,6 +75,7 @@ class WindowApp(Adw.Application):
             on_output=self._on_output,
             on_open_use_existing=self._on_open_use_existing,
             on_present=self._on_present,
+            on_show_library=self._on_show_library,
             on_daemon_gone=self._on_daemon_gone,
         )
         self.window = MainWindow(engine=self._proxy, runner=self._runner, application=self)
@@ -92,6 +100,10 @@ class WindowApp(Adw.Application):
     def _on_present(self) -> None:
         if self.window:
             self.window.present_window()
+
+    def _on_show_library(self) -> None:
+        if self.window:
+            self.window.show_library()
 
     def _on_daemon_gone(self) -> None:
         # The daemon that spawned us quit or crashed. Destroy the window (it may
@@ -118,7 +130,8 @@ class WindowApp(Adw.Application):
 def main(argv=None) -> int:
     import sys
 
-    app = WindowApp()
-    # Strip the --window role flag so GApplication doesn't try to parse it.
-    args = [a for a in (argv if argv is not None else sys.argv) if a != "--window"]
+    argv = argv if argv is not None else sys.argv
+    app = WindowApp(show_library=LIBRARY_FLAG in argv)
+    # Strip our own flags so GApplication doesn't try to parse them.
+    args = [a for a in argv if a not in (WINDOW_FLAG, LIBRARY_FLAG)]
     return app.run(args)

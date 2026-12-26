@@ -21,6 +21,18 @@ from ..utils.logging_setup import setup_logging
 from .dbus_service import EngineService
 from .engine import Engine
 from .install_manager import InstallManager
+from .notification_model import (
+    DEFAULT,
+    OPEN_LIBRARY,
+    RECORD_HEADPHONES,
+    RECORD_SPEAKER,
+    ActionHandler,
+    Notification,
+    call_detected,
+    processing_complete,
+    recordings_recovered,
+)
+from .notifier import Notifier, open_with_default_app
 
 logger = logging.getLogger(__name__)
 
@@ -37,11 +49,13 @@ class Daemon:
         self._call_detector = None
         self._quitting = False
         self._quit_done = False
+        self._notifier = Notifier()
 
         self._engine = Engine(
             on_change=self._on_engine_change,
             on_error=self._on_engine_error,
             on_output=self._on_engine_output,
+            on_job_complete=self._on_job_complete,
         )
         self._install_manager = InstallManager(
             on_progress=self._on_install_progress,
@@ -67,6 +81,7 @@ class Daemon:
         migrate_autostart_entry()
 
         self._service.start()
+        self._notifier.start()
         self._start_tray()
         self._engine.restore_persisted_jobs()
 
@@ -127,12 +142,29 @@ class Daemon:
     def _on_recordings_recovered(self, folders) -> None:
         if not folders:
             return
-        from ..ui.notifications import notify
 
-        notify(
-            summary="Recovered an interrupted recording",
-            body="\n".join(f.name for f in folders) + "\nOpen the Library to process it.",
+        def open_library(token: str) -> None:
+            self._service.open_window(library=True, activation_token=token)
+
+        self._notifier.send(
+            recordings_recovered([f.name for f in folders]),
+            {DEFAULT: open_library, OPEN_LIBRARY: open_library},
         )
+
+    # ------------------------------------------------------------------
+    # Notifications
+    # ------------------------------------------------------------------
+
+    def _on_job_complete(self, job) -> None:
+        note = processing_complete(job.transcript_path, job.notes_path)
+        self._notifier.send(note, self._open_path_handlers(note))
+
+    @staticmethod
+    def _open_path_handlers(note: Notification) -> dict[str, ActionHandler]:
+        return {
+            key: (lambda token, p=path: open_with_default_app(p, token))
+            for key, path in note.open_paths.items()
+        }
 
     # ------------------------------------------------------------------
     # Tray
@@ -228,11 +260,14 @@ class Daemon:
         if self._engine.state != State.IDLE:
             logger.debug("Call detected but engine already active — suppressing notification")
             return
-        from ..ui.notifications import notify
-
-        notify(
-            summary="Call Detected",
-            body="A call may have started. Open Meeting Recorder to start recording.",
+        eng = self._engine
+        self._notifier.send(
+            call_detected(),
+            {
+                DEFAULT: lambda token: self._service.open_window(activation_token=token),
+                RECORD_HEADPHONES: lambda _token: eng.start_recording("headphones"),
+                RECORD_SPEAKER: lambda _token: eng.start_recording("speaker"),
+            },
         )
 
 

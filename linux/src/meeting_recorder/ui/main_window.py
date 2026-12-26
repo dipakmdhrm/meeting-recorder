@@ -541,6 +541,11 @@ class MainWindow(Adw.ApplicationWindow):
         self.unminimize()
         self.present()
 
+    def show_library(self) -> None:
+        """Engine ShowLibrary signal (a notification's "Open Library")."""
+        self.present_window()
+        self._stack.set_visible_child_name("explorer")
+
     def open_use_existing(self) -> None:
         """Engine OpenUseExisting signal: present the window and pop the picker."""
         self.present_window()

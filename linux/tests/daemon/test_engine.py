@@ -199,6 +199,39 @@ def test_processing_done_marks_job_done_and_adopts_paths(engine, tmp_path):
     assert job_id not in engine._processors
 
 
+def test_processing_done_reports_the_finished_job(engine, tmp_path):
+    completed = []
+    engine._on_job_complete = completed.append
+    a, t, n = _paths(tmp_path)
+    engine.import_existing(a, t, n, "r")
+    renamed = str(tmp_path / "10-00_Retro" / "notes.md")
+    engine._test["launcher"].launches[0]["on_done"]([a, t, renamed])
+
+    assert [str(job.notes_path) for job in completed] == [renamed]
+
+
+def test_failing_completion_listener_still_completes_the_job(engine, tmp_path):
+    def boom(_job):
+        raise RuntimeError("no notification server")
+
+    engine._on_job_complete = boom
+    a, t, n = _paths(tmp_path)
+    engine.import_existing(a, t, n, "r")
+    engine._test["launcher"].launches[0]["on_done"]([a, t, n])
+
+    assert engine._job_manager.jobs[0].status is JobStatus.DONE
+
+
+def test_errored_job_is_not_reported_complete(engine, tmp_path):
+    completed = []
+    engine._on_job_complete = completed.append
+    a, t, n = _paths(tmp_path)
+    engine.import_existing(a, t, n, "r")
+    engine._test["launcher"].launches[0]["on_error"]("boom")
+
+    assert completed == []
+
+
 def test_cancel_job_kills_running_processor(engine, tmp_path):
     a, t, n = _paths(tmp_path)
     engine.import_existing(a, t, n, "r")
