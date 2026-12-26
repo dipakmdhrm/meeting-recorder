@@ -5,44 +5,44 @@ Origin: Meeting Recorder
 Label: Meeting Recorder
 Suite: stable
 Codename: stable
-Date: Wed, 16 Dec 2026 14:35:07 UTC
+Date: Sat, 26 Dec 2026 12:30:03 UTC
 Architectures: amd64 arm64
 Components: main
 Description: Meeting Recorder APT repository
 MD5Sum:
- b775be6895f9c065e1506723733e38f7 823 main/binary-amd64/Packages
- 8f5c645ada487d6e2f8733751e17d305 533 main/binary-amd64/Packages.gz
+ 997b2b30ae031174d7c6bf80a9695cd4 823 main/binary-amd64/Packages
+ dc0987e3f732eb177ed8594260fa60a9 533 main/binary-amd64/Packages.gz
  17d185771c71cb5d97cc0e53538eb589 130 main/binary-amd64/Release
- b775be6895f9c065e1506723733e38f7 823 main/binary-arm64/Packages
- 8f5c645ada487d6e2f8733751e17d305 533 main/binary-arm64/Packages.gz
+ 997b2b30ae031174d7c6bf80a9695cd4 823 main/binary-arm64/Packages
+ dc0987e3f732eb177ed8594260fa60a9 533 main/binary-arm64/Packages.gz
  f6ec9ac683f5bfd22513003b99ad879d 130 main/binary-arm64/Release
 SHA1:
- b517f8591269c21f76b408fbbfb51c8941c91bb4 823 main/binary-amd64/Packages
- 2a16234afc08ab7e327bf758100ff360f0bc545d 533 main/binary-amd64/Packages.gz
+ c6caf4e0fe7d318ce7ff95445d6cc201bdbd4ec2 823 main/binary-amd64/Packages
+ 85ba745f086711a2e274a8f5d7f6894cbd6a415a 533 main/binary-amd64/Packages.gz
  6d96455003a8d856ac1ed26320b011ccbb3e3102 130 main/binary-amd64/Release
- b517f8591269c21f76b408fbbfb51c8941c91bb4 823 main/binary-arm64/Packages
- 2a16234afc08ab7e327bf758100ff360f0bc545d 533 main/binary-arm64/Packages.gz
+ c6caf4e0fe7d318ce7ff95445d6cc201bdbd4ec2 823 main/binary-arm64/Packages
+ 85ba745f086711a2e274a8f5d7f6894cbd6a415a 533 main/binary-arm64/Packages.gz
  b788cfecc5647cc5674ea0be2c092ef7aac9c1f1 130 main/binary-arm64/Release
 SHA256:
- b7a40a54a03fcf774dc84e579f5378ea688a8cc806b5b5e7b57cca5bbfc7a60a 823 main/binary-amd64/Packages
- ff8c680faffd163b73bf6433798b091d3476b47d02302fb1c8b97096428949d7 533 main/binary-amd64/Packages.gz
+ 684d8438070f6599833e5d978b12fb79afab34dcb045e05631dc0da0f8f1868b 823 main/binary-amd64/Packages
+ a5b832b4b61ede68956351ff7d0aca4377df86e526d7d118221ec50a13fcbb06 533 main/binary-amd64/Packages.gz
  cb47744016fef55a364c52a4cbab776a3fcc31238d729cc091ba4aa1ed558c29 130 main/binary-amd64/Release
- b7a40a54a03fcf774dc84e579f5378ea688a8cc806b5b5e7b57cca5bbfc7a60a 823 main/binary-arm64/Packages
- ff8c680faffd163b73bf6433798b091d3476b47d02302fb1c8b97096428949d7 533 main/binary-arm64/Packages.gz
+ 684d8438070f6599833e5d978b12fb79afab34dcb045e05631dc0da0f8f1868b 823 main/binary-arm64/Packages
+ a5b832b4b61ede68956351ff7d0aca4377df86e526d7d118221ec50a13fcbb06 533 main/binary-arm64/Packages.gz
  33bed45baa993b3c53cae5c6913ef5c9eb7f49801ae12922eb4113d3b821169a 130 main/binary-arm64/Release
 -----BEGIN PGP SIGNATURE-----
 
-iQIzBAEBCgAdFiEEHfjTLFriB1Wucq4B6cV3Y7Q498QFAmsioZsACgkQ6cV3Y7Q4
-98SUYBAAxfp4KcFaYdd+M6yIDRuW7DT0aWOdQUw2E/0A/qHI9/dtZpB4VI6Zi7cw
-v7ztkapeEEvqtfAh1r7JH9N693f02OC+eqBBhEJMpflNuunWTVwFGJQ7Rk4+dv42
-E09UMG68f+m567E+pbpDAeVFR7bnp1PS9MXKoaL0oRMz73Jc5KJpzWMqmXsRaOB4
-VyWAkWebVT9xsn8N1SX7DiVgYDKAyXIA0ULObQFC2e+E3TnOS3SF85005CJo3Huf
-JK/0M8YsidqMT6lBXh3DywNwm3F0VgMdE97hTBT+Ccg9jzuBrBOezuk56pGYkXWX
-dFtY1TSo6p1rV+9keibH/2GmlJRAS/c+TsbIFYmfmqCxjrUbTxdMQhLRoyxxKLxQ
-27eUn2i5+aEkt+9lWHrSlB36Hb4JGBdHbYwRxNenY4OaTVs9hW9NCSwpm+LjEyL1
-NxqcDI+SCUchjtD59MLax9FTiFxRvIvByJrEeqNSpcPKXx0hwj3FuMvcQeHu8BFO
-HGuDM2wfs6xBsU4+ktxXEo4bdzXaGVUX4Ht7GPAxq0gFXmKgjLgJUcFgjPhZ5YSV
-Wfx48tLEneHXCLvpHz5h1fIPZDgBPWXK1q5ZHdZuhoYauGG3SfHXZP+mL7QhjmfM
-q6IzThPqYPDobYMn71EBBQSCTFoZ41BtNTbly/UzIhxTZzQ8dio=
-=A8rb
+iQIzBAEBCgAdFiEEHfjTLFriB1Wucq4B6cV3Y7Q498QFAmsvs0sACgkQ6cV3Y7Q4
+98T+kg//T1D/De9r4qns+boX3AKDRZFFR8BDjYyvmw2O4nG4o3I1KHP37ROcc/ac
+ZFnRVNn1Ay7/vrirF41DA1NVFEy7bBl/Xn6GWxA3rUS3fZ02IMgb5H8RnkRsqmTA
+JuIm03vH8TzKC2x9YfNvU0hckTBn9btqp1zelFFo1H9ziJFH69ugsfkQvfQqC5+U
+U6eF3iPw3PyS2GRGD6w2bClohlgML5KDesew/h5+3nJCet7HJs/cE7KX/7ULCbbO
+bpU7+Ty9ixAGppwGjEKypLcAExsWEOEmVBUKax6QUL8LDR2TLSOGI+Y2o9tcOzo+
+UGjVJfAB4QdnhPoHybUj5FpW6Nj5pwrhAU7NubMGn7jW4a+UamIol3qX74OKbBFe
+69yTrm/IVvdiiPZa3PwDk8+2FqLGcOJ/nejr1GG4tVyMWa1PUBQ2fCS3hIx0Fxvi
+4pT5LkU0GSHiTdN76kc9XURangUsrx+eexejRlobBIjNIWvRhYon2JEYHHiaIoE4
+0YZcb9pn4gZ5mYmfAnzylA22Odjg3dGNuwF7eeS4iwdQac5iGf+gNoOVvzWpHE+s
+bpjwjC61zuCnF0RI0sD2QNVrFyijijS71k3Rwxv4vjoLA/mjQYdPkAZmWL5KRu+a
+WVxURoFb2Z/VSnw1GCQJAq+3WF1+K8ctZQYCfBSKtA8eXarAPu0=
+=73Pa
 -----END PGP SIGNATURE-----
